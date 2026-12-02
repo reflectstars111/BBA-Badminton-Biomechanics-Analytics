@@ -16,6 +16,7 @@ from badminton_data_process.calibration.reference import (
 
 
 class CalibrationCandidateSource(str, Enum):
+    LEARNED = "learned_court"
     MANUAL = "manual"
     GREEN_CONTOUR = "green_contour"
     HOUGH_LINES = "hough_lines"
@@ -108,6 +109,7 @@ def validate_calibration_candidate(
     *,
     thresholds: CalibrationThresholds = CalibrationThresholds(),
     geometry: CourtGeometry = STANDARD_COURT,
+    distance_map: np.ndarray | None = None,
 ) -> CalibrationValidationResult:
     reasons: list[str] = []
     quality = CalibrationQuality()
@@ -161,7 +163,7 @@ def validate_calibration_candidate(
             reasons.append("homography_invalid")
 
     try:
-        quality.line_support = score_court_line_support(frame, corners, geometry=geometry)
+        quality.line_support = score_court_line_support(frame, corners, geometry=geometry, distance_map=distance_map)
         if quality.line_support.score < thresholds.min_line_support:
             reasons.append("court_line_support_too_low")
     except (cv2.error, ValueError):

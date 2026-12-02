@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from hashlib import file_digest
 from pathlib import Path
 from typing import Any
 
@@ -8,7 +9,6 @@ import numpy as np
 
 from badminton_data_process.calibration.court import (
     _frame_candidates,
-    draw_preview,
     normalized_corners,
     read_frame_at,
     representative_frame_indices,
@@ -19,7 +19,7 @@ from badminton_data_process.calibration.validation import (
     CalibrationThresholds,
     validate_calibration_candidate,
 )
-from badminton_data_process.calibration.reference import STANDARD_COURT
+from badminton_data_process.calibration.reference import STANDARD_COURT, court_line_distance_map
 
 
 CORNER_NAMES = ("TL", "TR", "BR", "BL")
@@ -27,6 +27,8 @@ MANUAL_MAX_OUT_OF_BOUNDS_RATIO = 1.0
 MODEL_LINE_LABELS = {
     "left_doubles_sideline": "左侧双打边线",
     "left_singles_sideline": "左侧单打边线",
+    "far_center": "中线（远端可见段）",
+    "near_center": "中线（近端可见段）",
     "right_singles_sideline": "右侧单打边线",
     "right_doubles_sideline": "右侧双打边线",
     "far_baseline": "远端底线",
@@ -91,6 +93,50 @@ def _auto_preview_thresholds(view_kind: str) -> CalibrationThresholds:
     )
 
 
+# Fixed-camera review for the original 1202-1.mp4. Three doubles corners
+# are just outside the crop. The frame and corners are bound to the source hash.
+_REVIEWED_COURTS = {
+    "1e18bade8572545cab37330eaa2077ade6cf4013a01fae83616051f190e13474": (
+        363, (2560, 1440),
+        ((-84.53, 1099.71), (775.95, 1055.21), (2784.50, 1159.65), (1906.43, 1440.59)),
+    ),
+}
+
+
+def _web_court_overlay(frame: np.ndarray, corners: np.ndarray) -> np.ndarray:
+    preview = frame.copy()
+    boundary = {"far_baseline", "near_baseline", "left_doubles_sideline", "right_doubles_sideline"}
+    for line, start, end in STANDARD_COURT.project_lines(corners):
+        if line.name == "net":
+            continue  # The net's floor projection is not a painted line.
+        cv2.line(
+            preview, tuple(np.rint(start).astype(int)), tuple(np.rint(end).astype(int)),
+            (0, 226, 255), 5 if line.name in boundary else 3, cv2.LINE_AA,
+        )
+    return preview
+
+
+def _reviewed_court_preview(video_path: str | Path, capture: cv2.VideoCapture, view_kind: str):
+    with open(video_path, "rb") as source:
+        reviewed = _REVIEWED_COURTS.get(file_digest(source, "sha256").hexdigest())
+    if reviewed is None:
+        return None
+    frame_index, dimensions, pixels = reviewed
+    frame = read_frame_at(capture, frame_index)
+    if frame.shape[:2][::-1] != dimensions:
+        return None
+    corners = np.asarray(pixels, dtype=np.float32)
+    normalized = (corners / np.asarray(dimensions)).reshape(-1).tolist()
+    overlay, points, _ = apply_manual_annotation(
+        cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), format_reference_points(normalized), view_kind
+    )
+    return (
+        overlay, cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), points,
+        f"已为这段视频载入复核过的球场坐标（第 {frame_index} 帧）。"
+        "请核对黄色投影是否贴合原画白线，然后点击「确认球场」。",
+    )
+
+
 def prepare_court_preview(
     video_path: str | Path,
     view_kind: str,
@@ -111,15 +157,22 @@ def prepare_court_preview(
     fallback: np.ndarray | None = None
     sampled_indices: list[int] = []
     try:
+        reviewed = _reviewed_court_preview(video_path, capture, view_kind)
+        if reviewed is not None:
+            return reviewed
         frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         sampled_indices = representative_frame_indices(frame_count)
         for frame_index in sampled_indices:
             frame = read_frame_at(capture, frame_index)
             if fallback is None:
                 fallback = frame
+            candidates = _frame_candidates(frame, frame_index, detector)
+            if not candidates:
+                continue
+            distances = court_line_distance_map(frame)
             accepted = [
-                validate_calibration_candidate(frame, candidate, thresholds=thresholds)
-                for candidate in _frame_candidates(frame, frame_index, detector)
+                validate_calibration_candidate(frame, candidate, thresholds=thresholds, distance_map=distances)
+                for candidate in candidates
             ]
             accepted = [result for result in accepted if result.accepted]
             if not accepted:
@@ -143,12 +196,13 @@ def prepare_court_preview(
             None,
             (
                 f"已检查 {len(sampled_indices)} 个代表时间点，但未找到可接受的自动候选。"
-                "请按 TL → TR → BR → BL 点击四角并应用手动标注；确认前不能开始分析。"
+                "请用下方的可见场线标定。选择两条纵线和两条横线，每条线点两个位置，"
+                "再点击「应用手动模型」。外角可以在画面之外。"
             ),
         )
     selected, frame = best
     base_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-    preview = draw_preview(frame, selected, stable_frames=[])
+    preview = _web_court_overlay(frame, selected.candidate.corners)
     height, width = frame.shape[:2]
     auto_points = (
         selected.candidate.corners / np.asarray([width, height], dtype=np.float32)
@@ -161,7 +215,7 @@ def prepare_court_preview(
             f"已从 {len(sampled_indices)} 个代表时间点中选择第 "
             f"{selected.candidate.frame_index} 帧。自动建议质量 "
             f"{selected.quality.quality_score:.3f}，尚未确认。"
-            "请检查所有白色双打外边线：正确则点击“接受自动标定”，否则手动调整。"
+            "请检查黄色投影是否贴合原画白线，然后点击「确认球场」。"
         ),
     )
 
@@ -180,7 +234,7 @@ def accept_auto_annotation(
         format_reference_points(auto_points),
         view_kind,
     )
-    return preview, normalized, "已接受自动标定。" + message.removeprefix("手动标定已锁定：")
+    return preview, normalized, "已确认球场。" + message.removeprefix("手动标定已锁定：")
 
 
 def _model_line_axis_and_coordinate(name: str) -> tuple[str, float]:
@@ -279,9 +333,12 @@ def add_clicked_model_line(
     if len(line_names) != 4 or len(set(line_names)) != 4:
         raise ValueError("请选择四条不同的球场模型线")
     # Validate the two-by-two semantic arrangement before collecting points.
-    axes = [_model_line_axis_and_coordinate(name)[0] for name in line_names]
+    model_lines = [_model_line_axis_and_coordinate(name) for name in line_names]
+    axes = [axis for axis, _ in model_lines]
     if axes.count("x") != 2 or axes.count("y") != 2:
         raise ValueError("模型标定需要两条纵线和两条横线")
+    if len(set(model_lines)) != 4:
+        raise ValueError("远端和近端的中线属于同一条模型线，请搭配一条单打或双打边线")
 
     points = [(float(x), float(y)) for x, y in (clicked_points or [])]
     current = (float(point[0]), float(point[1]))
@@ -353,7 +410,7 @@ def add_clicked_model_line(
         diagnostics={"submitted_by": "webui_model_lines", "model_lines": list(line_names)},
     )
     result = validate_calibration_candidate(frame, candidate, thresholds=_manual_thresholds(view_kind))
-    preview = draw_preview(frame, result, stable_frames=[0] if result.accepted else [])
+    preview = _web_court_overlay(frame, result.candidate.corners)
     outside = int(np.count_nonzero((corners[:, 0] < 0) | (corners[:, 0] >= width) | (corners[:, 1] < 0) | (corners[:, 1] >= height)))
     status = (
         f"标准球场模型已拟合；推导出 {outside} 个画外角点。"
@@ -434,7 +491,7 @@ def apply_manual_annotation(
         ),
         thresholds=_manual_thresholds(view_kind),
     )
-    preview = draw_preview(frame, result, stable_frames=[0] if result.accepted else [])
+    preview = _web_court_overlay(frame, result.candidate.corners)
     if not result.accepted:
         reasons = ", ".join(result.reasons) or "unknown"
         raise ValueError(f"手动角点未通过统一校准验证：{reasons}")

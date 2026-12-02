@@ -1,0 +1,10 @@
+# BBA-native migrated functionality; no standalone WFBARNet dependency.
+court_calibration:
+  detector: learned_hybrid
+shuttle_tracking:
+  model: wfbarnet
+  wfbarnet_weights: ../weights/wfbarnet/model_best.pt
+  wfbarnet_threshold: 0.35
+  tracknet_device: cuda
+tactical_analysis:
+  extended_review: true

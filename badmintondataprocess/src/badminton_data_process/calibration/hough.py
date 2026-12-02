@@ -11,6 +11,7 @@ from badminton_data_process.calibration.reference import (
     SINGLES_SIDE_MARGIN_M,
     STANDARD_COURT,
     bright_line_mask,
+    court_line_distance_map,
     score_court_line_support,
 )
 from badminton_data_process.calibration.validation import (
@@ -229,8 +230,9 @@ def generate_hough_candidates(
     candidates.sort(key=lambda item: item[0], reverse=True)
     shortlist = candidates[: max(80, max_candidates * 10)]
     ranked: list[tuple[float, float, float, CalibrationCandidate]] = []
+    distances = court_line_distance_map(frame, _mask) if shortlist else None
     for geometric_score, candidate in shortlist:
-        support = score_court_line_support(frame, candidate.corners, line_mask=_mask)
+        support = score_court_line_support(frame, candidate.corners, distance_map=distances)
         outside_penalty = _outside_regulation_line_penalty(
             frame,
             candidate.corners,
@@ -358,8 +360,9 @@ def generate_low_angle_hough_candidates(
     # calibration practical without changing the validation seam.
     shortlist = raw_candidates[: max(96, max_candidates * 6)]
     ranked: list[tuple[float, float, float, float, CalibrationCandidate]] = []
+    distances = court_line_distance_map(frame, mask) if shortlist else None
     for geometric_score, candidate in shortlist:
-        support = score_court_line_support(frame, candidate.corners, line_mask=mask)
+        support = score_court_line_support(frame, candidate.corners, distance_map=distances)
         boundary_names = (
             "far_baseline",
             "right_doubles_sideline",

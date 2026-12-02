@@ -108,3 +108,25 @@ def test_rtmpose_explicit_cuda_rejects_cpu_only_onnxruntime(monkeypatch) -> None
 
     with pytest.raises(RuntimeError, match="CUDAExecutionProvider"):
         implementation._load()
+
+
+def test_rtmpose_loads_cuda_libraries_before_creating_sessions(monkeypatch) -> None:
+    events = []
+    fake_rtmlib = types.ModuleType("rtmlib")
+
+    def body(**kwargs):
+        assert events == ["preloaded"]
+        assert kwargs["device"] == "cuda"
+        events.append("sessions_created")
+        return object()
+
+    fake_rtmlib.Body = body
+    fake_onnxruntime = types.ModuleType("onnxruntime")
+    fake_onnxruntime.get_available_providers = lambda: ["CUDAExecutionProvider"]
+    fake_onnxruntime.preload_dlls = lambda: events.append("preloaded")
+    monkeypatch.setitem(sys.modules, "rtmlib", fake_rtmlib)
+    monkeypatch.setitem(sys.modules, "onnxruntime", fake_onnxruntime)
+    implementation = RtmposeImplementation(backend="onnxruntime", device="cuda")
+    model = implementation._load()
+    assert implementation._load() is model
+    assert events == ["preloaded", "sessions_created"]

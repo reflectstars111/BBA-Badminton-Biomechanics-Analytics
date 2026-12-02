@@ -148,7 +148,11 @@ def test_webui_manual_corners_are_forwarded_as_reviewed_config_override(tmp_path
         )
     )
 
-    assert captured["config_overrides"] == {
+    overrides = captured["config_overrides"]
+    assert overrides["biomechanics_analysis"]["classification_backend"] == "bst"
+    assert Path(overrides["biomechanics_analysis"]["bst_weights"]).name == "bst_CG_AP_JnB_bone_merged_10.pt"
+    assert {key: value for key, value in overrides.items() if key != "biomechanics_analysis"} == {
+        "shot_speed": {"enabled": True, "net_top_points": None},
         "court_calibration": {
             "reference_points": points,
             "max_out_of_bounds_ratio": 1.0,

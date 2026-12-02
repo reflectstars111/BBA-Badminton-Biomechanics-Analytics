@@ -17,9 +17,19 @@ from badminton_data_process.webui.app import (
     quality_markdown,
     shuttle_rally_table,
     swing_phase_table,
+    stage_status_markdown,
 )
 from badminton_data_process.webui.reporting import build_web_report
 from badminton_data_process.webui.styles import WEBUI_CSS
+
+
+def test_empty_main_view_explains_rejection_instead_of_showing_pending() -> None:
+    message = stage_status_markdown(
+        {"stages": [{"name": "main_view", "status": "empty"}]}, running=False,
+    )
+    assert "⏳" not in message
+    assert "未找到满足质量要求的主视角片段" in message
+    assert "已裁切" in message
 
 
 def test_report_tables_and_stage_codes_pin_a_light_high_contrast_palette() -> None:
@@ -43,7 +53,7 @@ def test_report_tables_and_stage_codes_pin_a_light_high_contrast_palette() -> No
         for component in config["components"]
         if component["type"] == "dataframe"
     ]
-    assert len(report_tables) == 5
+    assert len(report_tables) == 6
     assert all(
         component["props"].get("elem_classes") == ["report-table"]
         for component in report_tables
@@ -144,15 +154,15 @@ def test_pipeline_progress_reports_current_stage_from_manifest() -> None:
 
     assert progress == {
         "completed": 2,
-        "total": 10,
-        "percent": 20,
+        "total": 11,
+        "percent": 18,
         "current_stage": "白色边线与球场标定",
         "state_label": "正在分析",
         "failed": False,
     }
     html = progress_html(state, running=True)
-    assert 'value="20"' in html
-    assert "已完成 2 / 10 阶段" in html
+    assert 'value="18"' in html
+    assert "已完成 2 / 11 阶段" in html
 
 
 def test_pipeline_progress_distinguishes_finalizing_complete_and_failure() -> None:
@@ -161,7 +171,7 @@ def test_pipeline_progress_distinguishes_finalizing_complete_and_failure() -> No
         for name in (
             "main_view", "rally_segmentation", "court_calibration", "player_tracking",
             "shuttle_tracking", "trajectory_smoothing", "visualization",
-            "tactical_analysis", "biomechanics_analysis", "demo_rendering",
+            "tactical_analysis", "biomechanics_analysis", "shuttle_reconstruction_3d", "demo_rendering",
         )
     ]
     assert pipeline_progress({"stages": successful_stages}, running=True)["percent"] == 99
@@ -178,7 +188,7 @@ def test_pipeline_progress_distinguishes_finalizing_complete_and_failure() -> No
         },
         running=False,
     )
-    assert failed["percent"] == 10
+    assert failed["percent"] == 9
     assert failed["current_stage"] == "有效回合切分"
     assert failed["state_label"] == "分析失败"
 
@@ -199,7 +209,7 @@ def test_progress_estimates_remaining_time_from_live_stage_units() -> None:
     }
     remaining = estimate_remaining_seconds(state, live_progress)
 
-    assert remaining == pytest.approx(416.04, rel=1e-3)
+    assert remaining == pytest.approx(444.34, rel=1e-3)
     assert duration_label(remaining, approximate=True) == "约 7 分钟"
     html = progress_html(
         state,

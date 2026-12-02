@@ -43,9 +43,9 @@ player_tracking:
 
 shuttle_tracking:
   model: tracknet
-  tracknet_weights: weights/TrackNet_best.pt
+  tracknet_weights: ../weights/tracknet/ckpts/TrackNet_best.pt
   tracknet_device: cuda
-  tracknet_vis_threshold: 0.15
+  tracknet_vis_threshold: 0.5
   max_missing_frames: 0
 
 smoothing:

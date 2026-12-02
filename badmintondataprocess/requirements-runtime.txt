@@ -2,8 +2,8 @@
 # CUDA PyTorch is installed separately from the official cu128 index.
 # RTMLib is installed separately with --no-deps so it cannot replace
 # onnxruntime-gpu with the CPU-only onnxruntime distribution.
-numpy==2.4.4
-scipy==1.18.0
+numpy==2.4.6
+scipy==1.16.3
 pandas==2.3.3
 matplotlib==3.11.1
 opencv-python==5.0.0.93
@@ -15,6 +15,7 @@ PyYAML==6.0.3
 gradio==5.50.0
 onnxruntime-gpu==1.29.0
 tqdm==4.70.0
+safetensors==0.8.0
 scikit-learn==1.8.0
 seaborn==0.13.2
 openpyxl==3.1.5
@@ -23,7 +24,7 @@ transformers==4.57.6
 torcheval==0.0.7
 einops==0.8.2
 parse==1.22.1
-positional-encodings==6.0.4
+positional-encodings==6.0.3
 torchinfo==1.8.0
 gdown==5.2.2
 pytest==9.1.1

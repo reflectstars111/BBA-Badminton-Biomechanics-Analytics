@@ -2,11 +2,17 @@
 
 状态：适配器、正式运行依赖和 CUDA 严格加载已验证；分类精度仍需冻结人工标注集验收。
 
+## 网页试用
+
+网页完整分析自动运行 BST 击球分类，结果显示在「视频与核心指标」及「动作细节分析」。网页使用 BBA 随 WFBARNet 迁入的 BST 实现和 `weights/wfbarnet/bst/bst_CG_AP_JnB_bone_merged_10.pt`。
+
+「动作细节分析」按回合内时间展示候选击球的球种和模型置信度。页面归为发球、高远球、吊球、杀球、平抽、挑球、网前小球七类。输入不足、模型拒判或无法归入这七类的候选显示为「无法判定」。`action_events.csv` 保留模型细分类、候选与分类置信度、模型版本和拒判原因。当前结果仅供复核，分类准确率需用独立人工标注集验收。
+
 ## 1. 上游来源与边界
 
 BBA 的可选击球分类后端来自 [Va6lue/BST-Badminton-Stroke-type-Transformer](https://github.com/Va6lue/BST-Badminton-Stroke-type-Transformer)（MIT License）。作者把 ShuttleSet 权重发布在[官方 Google Drive 文件夹](https://drive.google.com/drive/folders/1D4172WZDJWPvpJdpaHDhy_cA-s8F-zR5?usp=sharing)。
 
-BST 代码与权重不复制进 BBA 自有源码包：上游代码保留自己的许可证，模型文件保存在被 Git 忽略的 `weights/bst/`。没有配置权重时，二维关节角、动作候选、挥拍阶段、稳定性和步法仍照常运行，动作类别明确显示为“未分类”。
+下文的外部 BST 配置使用固定版本的官方仓库，模型文件保存在被 Git 忽略的 `weights/bst/`。未启用分类时，二维关节角、动作候选、挥拍阶段、稳定性和步法仍照常运行，动作类别显示为「未分类」。
 
 ## 2. 正式运行环境
 

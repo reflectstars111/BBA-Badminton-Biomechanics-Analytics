@@ -123,6 +123,14 @@ def bright_line_mask(frame: np.ndarray) -> np.ndarray:
     return cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=1)
 
 
+def court_line_distance_map(frame: np.ndarray, line_mask: np.ndarray | None = None) -> np.ndarray:
+    height, width = frame.shape[:2]
+    mask = bright_line_mask(frame) if line_mask is None else (line_mask > 0).astype(np.uint8) * 255
+    if mask.shape[:2] != (height, width):
+        mask = cv2.resize(mask, (width, height), interpolation=cv2.INTER_NEAREST)
+    return cv2.distanceTransform(255 - mask, cv2.DIST_L2, 3)
+
+
 def score_court_line_support(
     frame: np.ndarray,
     image_corners: Iterable[Iterable[float]],
@@ -130,13 +138,14 @@ def score_court_line_support(
     geometry: CourtGeometry = STANDARD_COURT,
     line_mask: np.ndarray | None = None,
     tolerance_px: float | None = None,
+    distance_map: np.ndarray | None = None,
 ) -> LineSupportReport:
     height, width = frame.shape[:2]
-    mask = bright_line_mask(frame) if line_mask is None else (line_mask > 0).astype(np.uint8) * 255
-    if mask.shape[:2] != (height, width):
-        mask = cv2.resize(mask, (width, height), interpolation=cv2.INTER_NEAREST)
+    if distance_map is None:
+        distance_map = court_line_distance_map(frame, line_mask)
+    elif distance_map.shape != (height, width) or line_mask is not None:
+        raise ValueError("Distance map must match the frame and replace the line mask")
     tolerance = tolerance_px or max(3.0, min(width, height) * 0.013)
-    distance_map = cv2.distanceTransform(255 - mask, cv2.DIST_L2, 3)
 
     weighted_score = 0.0
     total_weight = 0.0

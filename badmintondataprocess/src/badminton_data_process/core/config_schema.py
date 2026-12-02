@@ -178,6 +178,8 @@ class PlayerTrackingConfig:
 @dataclass(slots=True)
 class ShuttleTrackingConfig:
     model: str = "motion_bright_baseline"
+    wfbarnet_weights: str = ""
+    wfbarnet_threshold: float = 0.35
     tracknet_weights: str = ""
     tracknet_device: str = "auto"
     tracknet_vis_threshold: float = 0.15
@@ -203,6 +205,7 @@ class SmoothingConfig:
 
 @dataclass(slots=True)
 class TacticalAnalysisConfig:
+    extended_review: bool = False
     hit_distance_px: float = 80.0
     turn_angle_deg: float = 100.0
     min_event_gap_frames: int = 15
@@ -237,6 +240,22 @@ class BiomechanicsAnalysisConfig:
 
 
 @dataclass(slots=True)
+class ShotSpeedConfig:
+    enabled: bool = False
+    net_top_points: list[float] | None = None
+    # Where contact times (and who hit) come from: "hitnet" runs the adapted
+    # HitNet GRU over shuttle+pose features; "heuristic" keeps the older
+    # speed-discontinuity detector, which recovers far fewer strokes.
+    contact_source: str = "hitnet"
+    hitnet_model: str = ""
+    hitnet_python: str = ""
+    hitnet_min_confidence: float = 0.30
+    # Height of the horizontal plane that turns pixels into metres. Measured
+    # contacts on our footage sit at 0.6-1.2 m, not racket-overhead height.
+    contact_height_m: float = 1.2
+
+
+@dataclass(slots=True)
 class DemoRenderingConfig:
     enabled: bool = True
     output_filename: str = "badminton_analysis_demo.mp4"
@@ -261,6 +280,7 @@ class PipelineConfig:
     smoothing: SmoothingConfig
     tactical_analysis: TacticalAnalysisConfig
     biomechanics_analysis: BiomechanicsAnalysisConfig
+    shot_speed: ShotSpeedConfig
     demo_rendering: DemoRenderingConfig
 
 
@@ -354,10 +374,10 @@ def _validate(cfg: PipelineConfig, errors: list[str]) -> None:
     )
 
     calibration = cfg.court_calibration
-    if calibration.detector not in {"contour", "hough", "hybrid", "hough_low_angle"}:
+    if calibration.detector not in {"contour", "hough", "hybrid", "hough_low_angle", "courtkeynet", "shuttlecourt_seg", "court_pose", "monotrack", "opencv", "learned_hybrid"}:
         errors.append(
             "court_calibration.detector: must be one of "
-            "['contour', 'hough', 'hybrid', 'hough_low_angle'], "
+            "['contour', 'hough', 'hybrid', 'hough_low_angle', 'courtkeynet', 'shuttlecourt_seg', 'court_pose', 'monotrack', 'opencv', 'learned_hybrid'], "
             f"got {calibration.detector!r}"
         )
     _ratio(errors, "court_calibration.min_line_support", calibration.min_line_support)
@@ -450,13 +470,18 @@ def _validate(cfg: PipelineConfig, errors: list[str]) -> None:
     _nonnegative(errors, "player_tracking.role_half_tolerance", player.role_half_tolerance)
 
     shuttle = cfg.shuttle_tracking
-    if shuttle.model not in {"motion_bright_baseline", "tracknet"}:
+    if shuttle.model not in {"motion_bright_baseline", "tracknet", "wfbarnet"}:
         errors.append(
-            "shuttle_tracking.model: must be one of ['motion_bright_baseline', 'tracknet'], "
+            "shuttle_tracking.model: must be one of ['motion_bright_baseline', 'tracknet', 'wfbarnet'], "
             f"got {shuttle.model!r}"
         )
     if shuttle.model == "tracknet" and not shuttle.tracknet_weights.strip():
         errors.append("shuttle_tracking.tracknet_weights: required for model='tracknet'")
+    if shuttle.model == "wfbarnet":
+        for key in ("wfbarnet_weights",):
+            if not getattr(shuttle, key).strip():
+                errors.append(f"shuttle_tracking.{key}: required for model='wfbarnet'")
+    _ratio(errors, "shuttle_tracking.wfbarnet_threshold", shuttle.wfbarnet_threshold)
     if shuttle.tracknet_device not in {"auto", "cpu", "cuda"}:
         errors.append(
             "shuttle_tracking.tracknet_device: must be one of ['auto', 'cpu', 'cuda']"
@@ -584,6 +609,16 @@ def _validate(cfg: PipelineConfig, errors: list[str]) -> None:
             "biomechanics_analysis.bst_weights: required when classification_backend='bst'"
         )
 
+    if cfg.shot_speed.net_top_points is not None:
+        points = cfg.shot_speed.net_top_points
+        if len(points) != 4 or not all(math.isfinite(value) and 0 <= value <= 1 for value in points):
+            errors.append("shot_speed.net_top_points: expected two normalized x,y points in [0, 1]")
+    if cfg.shot_speed.contact_source not in {"hitnet", "heuristic"}:
+        errors.append("shot_speed.contact_source: must be one of ['hitnet', 'heuristic']")
+    if not 0.0 <= cfg.shot_speed.hitnet_min_confidence <= 1.0:
+        errors.append("shot_speed.hitnet_min_confidence: expected a value in [0, 1]")
+    if not 0.3 <= cfg.shot_speed.contact_height_m <= 4.0:
+        errors.append("shot_speed.contact_height_m: expected a value in [0.3, 4.0]")
     demo = cfg.demo_rendering
     if (
         not demo.output_filename.strip()
@@ -615,6 +650,7 @@ def parse_config(config: dict[str, Any]) -> PipelineConfig:
         ("smoothing", SmoothingConfig),
         ("tactical_analysis", TacticalAnalysisConfig),
         ("biomechanics_analysis", BiomechanicsAnalysisConfig),
+        ("shot_speed", ShotSpeedConfig),
         ("demo_rendering", DemoRenderingConfig),
     )
     known_sections = {name for name, _ in sections}

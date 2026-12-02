@@ -1,0 +1,17 @@
+# Server runtime tested with Python 3.11, torch 2.6.0+cu124 and TITAN RTX.
+# Install torch/torchvision from https://download.pytorch.org/whl/cu124 first.
+# Install rtmlib==0.0.16 with --no-deps to avoid CPU onnxruntime coexistence.
+gradio==5.50.0
+onnxruntime-gpu==1.23.2
+numpy>=2.4,<3
+scipy>=1.16.3,<2
+pandas==2.3.3
+opencv-python==5.0.0.93
+matplotlib>=3.10,<3.12
+PyYAML>=6,<7
+ultralytics>=8.3
+yt-dlp>=2025.1.15
+imageio>=2.37,<3
+imageio-ffmpeg==0.6.0
+tqdm>=4.67,<5
+pytest>=8,<10

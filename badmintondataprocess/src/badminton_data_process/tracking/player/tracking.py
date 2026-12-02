@@ -374,7 +374,8 @@ def candidate_role_score(
     if is_near:
         score += min(18.0, area / 1200.0)
     else:
-        score -= abs(area - 5000.0) / 1400.0
+        # A fixed pixel-area target rewards small spectators in low-angle HD footage.
+        score += min(18.0, area / 2200.0)
 
     if predicted_bbox is not None:
         predicted_bottom = bbox_bottom_center(predicted_bbox)
@@ -438,7 +439,12 @@ def pick_player_boxes(
                 continue
             candidate_bottom = candidate['bottom_center']
             if homography is not None:
-                _, candidate_court_y = project_point(homography, candidate_bottom)
+                candidate_court_x, candidate_court_y = project_point(homography, candidate_bottom)
+                # An image-space margin grows dramatically in metres near the far baseline.
+                # Permit active play just beyond a line without admitting the spectator area.
+                if not (-.65 <= candidate_court_x <= COURT_WIDTH_M + .65
+                        and -.75 <= candidate_court_y <= 2 * NET_Y_M + .75):
+                    continue
                 if player_id == 'far' and candidate_court_y > NET_Y_M:
                     continue
                 if player_id == 'near' and candidate_court_y < NET_Y_M:
@@ -742,7 +748,6 @@ def process_video(
     width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
     height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
     total_frames = int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    strict_court_mask = build_court_mask((height, width, 3), corners)
     court_mask = build_court_mask(
         (height, width, 3),
         corners,
@@ -845,16 +850,24 @@ def process_video(
                 player_anchors[player_id] = anchors
                 ground_x = anchors.ground_contact.x
                 ground_y = anchors.ground_contact.y
-                ground_pixel_x = min(width - 1, max(0, int(round(ground_x))))
-                ground_pixel_y = min(height - 1, max(0, int(round(ground_y))))
-                if interpolated or strict_court_mask[ground_pixel_y, ground_pixel_x] == 0:
-                    # A predicted (missed-player) box can drift above the far
-                    # baseline or past the sidelines. A detected ankle may also
-                    # sit just outside a strongly foreshortened boundary while
-                    # remaining inside the configured mask margin. Clamp either
-                    # case before Homography projection so the feet stay on court.
-                    ground_x, ground_y = clamp_to_court_quad((ground_x, ground_y), corners)
+                # Keep the observed foot where it was detected. Image clipping can
+                # snap a lifted or occluded ankle to the opposite edge of an oblique court.
                 court_x, court_y = project_point(homography, (ground_x, ground_y))
+                ground_valid = (
+                    anchors.ground_contact.valid and not interpolated
+                    and -.65 <= court_x <= COURT_WIDTH_M + .65
+                    and -.75 <= court_y <= 2 * NET_Y_M + .75
+                )
+                # A stance change shifts the mean ankle location, but a one-frame
+                # displacement of metres is not reliable ground-position evidence.
+                last_ground = track_states[player_id].get("last_ground")
+                if ground_valid and last_ground is not None:
+                    previous_frame, previous_point = last_ground
+                    elapsed = (frame_id - previous_frame) / fps
+                    if elapsed <= .14 and point_distance((court_x, court_y), previous_point) > .20 + 9.0 * elapsed:
+                        ground_valid = False
+                if ground_valid:
+                    track_states[player_id]["last_ground"] = (frame_id, (court_x, court_y))
                 rows.append(
                     {
                         'video_path': str(video_path),
@@ -872,11 +885,11 @@ def process_video(
                         'body_anchor_source': anchors.body_center.source.value,
                         'body_anchor_confidence': round(anchors.body_center.confidence, 3),
                         'body_anchor_valid': int(anchors.body_center.valid),
-                        'ground_image_x': round(ground_x, 2),
-                        'ground_image_y': round(ground_y, 2),
+                        'ground_image_x': round(ground_x, 2) if ground_valid else '',
+                        'ground_image_y': round(ground_y, 2) if ground_valid else '',
                         'ground_anchor_source': anchors.ground_contact.source.value,
                         'ground_anchor_confidence': round(anchors.ground_contact.confidence, 3),
-                        'ground_anchor_valid': int(anchors.ground_contact.valid),
+                        'ground_anchor_valid': int(ground_valid),
                         'pose_model': pose.model_name if pose is not None else '',
                         'pose_keypoints_json': pose.to_json() if pose is not None else '',
                         'pose_confidence': (
@@ -897,10 +910,10 @@ def process_video(
                         'pose_keypoint_threshold': pose_config.keypoint_threshold,
                         # Compatibility Adapter: legacy image_x/y retain their
                         # historical ground-contact meaning.
-                        'image_x': round(ground_x, 2),
-                        'image_y': round(ground_y, 2),
-                        'court_x': round(court_x, 3),
-                        'court_y': round(court_y, 3),
+                        'image_x': round(ground_x, 2) if ground_valid else '',
+                        'image_y': round(ground_y, 2) if ground_valid else '',
+                        'court_x': round(court_x, 3) if ground_valid else '',
+                        'court_y': round(court_y, 3) if ground_valid else '',
                         'confidence': round(confidence, 3),
                         'is_interpolated': int(interpolated),
                         'detector': detector,

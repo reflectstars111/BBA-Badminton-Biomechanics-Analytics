@@ -9,12 +9,13 @@ description = "Broadcast badminton video preprocessing, tracking, and tactical a
 readme = "md_summary/README.md"
 requires-python = ">=3.10"
 dependencies = [
+  "safetensors>=0.5",
   "numpy>=2.4,<3",
   "opencv-python>=5.0,<5.1",
   "yt-dlp>=2025.1.15",
   "imageio-ffmpeg>=0.6",
   "imageio>=2.37,<3",
-  "scipy>=1.18,<2",
+  "scipy>=1.16.3,<2",
   "ultralytics>=8.3",
   "matplotlib>=3.11,<4",
   "pandas>=2.3,<3",
@@ -44,6 +45,10 @@ bdp = "badminton_data_process.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"badminton_data_process.webui" = ["trajectory_viewer.html"]
+"badminton_data_process._vendor.wfbarnet" = ["LICENSE", "NOTICE", "court/courtkeynet_model/LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

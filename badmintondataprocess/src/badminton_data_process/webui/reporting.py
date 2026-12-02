@@ -327,8 +327,12 @@ def build_web_report(run_dir: Path) -> dict[str, Any]:
             }
         ),
         "shuttle_rallies": shuttle_rallies,
+        "shot_speed": read_json(run_dir / "outputs/shuttle_speed/shot_speeds.json")
+            if (run_dir / "outputs/shuttle_speed/shot_speeds.json").is_file() else {},
+        "shuttle_3d": read_json(run_dir / "outputs/shuttle_3d/summary.json")
+            if (run_dir / "outputs/shuttle_3d/summary.json").is_file() else {},
         "quality": {
-            "metric_contract": "Player movement uses validated court-plane metres. Shuttle speed is image-plane only because an airborne shuttle cannot be projected to the ground plane as a physical speed.",
+            "metric_contract": "Player movement uses validated court-plane metres. Shuttle image speed uses px/s; outgoing km/h values are experimental 3D-camera/drag estimates, not ground-homography projections or validated measurements.",
             "body_center_contract": "Body-center height is a 2-D pose estimate normalized by the person bounding-box height; it is not a 3-D centre-of-mass height in metres.",
             "dual_side_capability": "near/far are court-side roles; dual-side tactical conclusions remain experimental.",
             "biomechanics_contract": "Joint angles, swing phases, stability and footwork are evidence-gated 2-D descriptors. They are not 3-D joint angles, force estimates, medical diagnosis, or absolute coaching grades.",
@@ -368,6 +372,10 @@ def build_web_report(run_dir: Path) -> dict[str, Any]:
         "outputs": {
             **summary.get("outputs", {}),
             "web_report": str(run_dir / "webui_report.json"),
+            "extended_review": str(run_dir / "outputs/extended_review/index.html")
+                if (run_dir / "outputs/extended_review/index.html").is_file() else None,
+            "extended_review_zip": str(run_dir / "outputs/extended_review.zip")
+                if (run_dir / "outputs/extended_review.zip").is_file() else None,
         },
     }
     write_json(run_dir / "webui_report.json", report)

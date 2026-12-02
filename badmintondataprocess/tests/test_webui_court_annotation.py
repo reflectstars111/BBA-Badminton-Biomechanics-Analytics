@@ -166,6 +166,23 @@ def test_semantic_lines_extrapolate_an_off_frame_outer_corner() -> None:
     assert normalized_corner_rmse(fitted, corners, (360, 640, 3)) < 1e-4
 
 
+def test_visible_center_and_same_half_lines_fit_a_cropped_court() -> None:
+    corners = np.asarray([[100, 100], [540, 100], [700, 430], [-60, 430]], dtype=np.float32)
+    names = ("near_center", "right_singles_sideline", "near_short_service", "near_doubles_long_service")
+    samples = {}
+    for line, start, end in STANDARD_COURT.project_lines(corners):
+        if line.name in names:
+            samples[line.name] = [tuple(start + fraction * (end - start)) for fraction in (0.33, 0.67)]
+    assert all(0 <= x < 640 and 0 <= y < 480 for points in samples.values() for x, y in points)
+    rgb = _court_rgb(corners, width=640, height=480)
+    clicked = []
+    for name in names:
+        for point in samples[name]:
+            _, clicked, text, _ = add_clicked_model_line(rgb, clicked, point, list(names), "low")
+    _, confirmed, _ = apply_manual_annotation(rgb, text, "low")
+    assert confirmed == pytest.approx((corners / [640, 480]).reshape(-1), abs=1e-4)
+
+
 def test_confirmed_model_allows_one_off_frame_corner_for_overhead_mode() -> None:
     corners = np.asarray(
         [[47, 291], [321, 274], [940, 284], [240, 351]],

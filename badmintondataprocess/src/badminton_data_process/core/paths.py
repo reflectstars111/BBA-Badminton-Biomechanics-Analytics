@@ -232,6 +232,26 @@ class RunLayout:
             raise ValueError(f"demo filename must be a path-free filename, got {filename!r}")
         return self.demo_dir / filename
 
+    @property
+    def shot_speeds_csv(self) -> Path:
+        return self.outputs_dir / "shuttle_speed" / "shot_speeds.csv"
+
+    @property
+    def shot_speeds_json(self) -> Path:
+        return self.outputs_dir / "shuttle_speed" / "shot_speeds.json"
+
+    @property
+    def shuttle_3d_csv(self) -> Path:
+        return self.outputs_dir / "shuttle_3d" / "trajectory.csv"
+
+    @property
+    def shuttle_3d_json(self) -> Path:
+        return self.shuttle_3d_csv.with_name("summary.json")
+
+    @property
+    def shuttle_3d_plot(self) -> Path:
+        return self.shuttle_3d_csv.with_name("trajectory.png")
+
     def demo_intermediate_output(self, filename: str) -> Path:
         if not filename or Path(filename).name != filename:
             raise ValueError(f"demo filename must be a path-free filename, got {filename!r}")

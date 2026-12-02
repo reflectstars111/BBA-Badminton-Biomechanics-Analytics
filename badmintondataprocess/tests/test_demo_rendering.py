@@ -14,6 +14,30 @@ from badminton_data_process.tracking.player.pose import build_pose_observation
 cv2 = pytest.importorskip("cv2")
 
 
+def test_outgoing_speed_waits_for_evidence_then_expires():
+    shot = {"status": "estimated", "speed_kmh": "150", "available_frame": "20", "contact_frame": "0"}
+    rejected = {"status": "not_eligible", "speed_kmh": "999", "available_frame": "0"}
+    assert demo_module.visible_shot_speed([shot, rejected], 0, 30) is None
+    assert demo_module.visible_shot_speed([shot], 19, 30) is None
+    assert demo_module.visible_shot_speed([shot], 20, 30) is shot
+    hold = int(30 * demo_module.SHOT_LABEL_HOLD_SECONDS)
+    assert demo_module.visible_shot_speed([shot], 20 + hold - 1, 30) is shot
+    assert demo_module.visible_shot_speed([shot], 20 + hold, 30) is None
+
+
+def test_tracknet_screen_speed_uses_observed_frame_delta_only() -> None:
+    rows = [
+        {"frame_id": "0", "x": "10", "y": "10", "visibility": "1", "is_interpolated": "0"},
+        {"frame_id": "1", "x": "13", "y": "14", "visibility": "1", "is_interpolated": "0"},
+        {"frame_id": "2", "x": "99", "y": "99", "visibility": "0", "is_interpolated": "1"},
+        {"frame_id": "3", "x": "19", "y": "18", "visibility": "1", "is_interpolated": "0"},
+    ]
+    speeds = demo_module.tracknet_screen_speeds(rows, 30.0)
+    assert speeds[1] == pytest.approx(150.0)
+    assert speeds[3] == pytest.approx(np.hypot(6, 4) * 15.0)
+    assert 2 not in speeds
+
+
 def _write_video(path: Path, color: tuple[int, int, int], frames: int = 2) -> None:
     writer = cv2.VideoWriter(
         str(path),

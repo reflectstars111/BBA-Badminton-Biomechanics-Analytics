@@ -1,0 +1,5 @@
+Portions adapted from WFBARNet, M-WhiteXFox and contributors.
+https://github.com/M-WhiteXFox/WFBARNet
+Source commit eafcb45fd60c4c8515352879edc62076de9476e1
+Apache License 2.0; see LICENSE. Imports and asset paths adapted for BBA.
+CourtKeyNet model retains its upstream MIT license in court/courtkeynet_model/LICENSE.

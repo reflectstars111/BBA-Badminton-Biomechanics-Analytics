@@ -10,6 +10,7 @@ from badminton_data_process.analysis.biomechanics.evaluation import (
 from badminton_data_process.analysis.biomechanics.review import (
     main as biomechanics_review_main,
 )
+from badminton_data_process.analysis.shuttle_speed import main as shuttle_speed_main
 from badminton_data_process.core.verify import main as verify_main
 from badminton_data_process.evaluation.compare import main as compare_trackers_main
 from badminton_data_process.main_view.analyze import main as main_view_analyze_main
@@ -45,7 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
             "main-view analyze/export, review main-view, calibrate, track players, "
             "track shuttle, smooth, visualize, tactics analyze, compare trackers, "
             "render demo, biomechanics review/evaluate, analyze, pipeline run/batch, "
-            "webui, verify"
+            "speed estimate, webui, verify"
         ),
     )
     return parser
@@ -53,6 +54,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:2] == ["report", "ai"]:
+        from badminton_data_process.analysis.report_api import main as report_api_main
+        return report_api_main(argv[2:])
+    if argv[:2] == ["report", "extended"]:
+        from badminton_data_process.analysis.extended import main as extended_main
+        return extended_main(argv[2:])
+    if argv[:2] == ["track", "live"]:
+        from badminton_data_process.tracking.shuttle.live import main as live_main
+        return live_main(argv[2:])
     if not argv or argv[0] in {"-h", "--help"}:
         build_parser().print_help()
         return 0
@@ -93,6 +103,8 @@ def main(argv: list[str] | None = None) -> int:
         return biomechanics_review_main(argv[2:])
     if argv[:2] == ["biomechanics", "evaluate"]:
         return biomechanics_evaluate_main(argv[2:])
+    if argv[:2] == ["speed", "estimate"]:
+        return shuttle_speed_main(argv[2:])
     if argv[:2] == ["pipeline", "batch"]:
         return pipeline_batch_main(argv[2:])
     if argv[:2] == ["pipeline", "run"]:

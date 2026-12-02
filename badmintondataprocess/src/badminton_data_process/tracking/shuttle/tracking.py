@@ -113,8 +113,20 @@ def candidate_points(
     min_candidate_area: float,
     max_candidate_area: float,
     max_candidate_size: int,
+    search_center: tuple[float, float] | None = None,
+    search_radius: float | None = None,
 ) -> list[dict[str, float]]:
     mask = cv2.bitwise_and(diff_mask, search_mask)
+    if search_center is not None and search_radius is not None:
+        local_mask = np.zeros_like(mask)
+        cv2.circle(
+            local_mask,
+            (int(round(search_center[0])), int(round(search_center[1]))),
+            max(1, int(round(search_radius))),
+            255,
+            -1,
+        )
+        mask = cv2.bitwise_and(mask, local_mask)
     brightness_mask = (gray_frame >= min_brightness).astype(np.uint8) * 255
     mask = cv2.bitwise_and(mask, brightness_mask)
     kernel = np.ones((3, 3), np.uint8)
@@ -129,6 +141,10 @@ def candidate_points(
         x, y, w, h = cv2.boundingRect(contour)
         if w > max_candidate_size or h > max_candidate_size:
             continue
+        fill_ratio = area / max(1.0, float(w * h))
+        aspect_ratio = max(w, h) / max(1.0, min(w, h))
+        if fill_ratio < 0.08 or aspect_ratio > 5.0:
+            continue
         roi = gray_frame[y:y + h, x:x + w]
         brightness = float(np.mean(roi)) if roi.size else 0.0
         motion = float(np.mean(diff_mask[y:y + h, x:x + w])) / 255.0 if roi.size else 0.0
@@ -141,6 +157,7 @@ def candidate_points(
                 'brightness': brightness,
                 'area': float(area),
                 'motion': motion,
+                'fill_ratio': float(fill_ratio),
             }
         )
     return candidates
@@ -166,7 +183,12 @@ def choose_candidate(
     best_score = -1e9
     best_candidate: dict[str, float] | None = None
     for candidate in candidates:
-        score = candidate['brightness'] + candidate['area'] * 6.0 + candidate['motion'] * 30.0
+        score = (
+            candidate['brightness']
+            + candidate['area'] * 6.0
+            + candidate['motion'] * 30.0
+            + candidate.get('fill_ratio', 0.0) * 20.0
+        )
         if predicted is not None:
             distance = math.hypot(candidate['x'] - predicted[0], candidate['y'] - predicted[1])
             if distance > max_jump:
@@ -392,8 +414,18 @@ def process_video(
     tracknet_weights: str = '',
     tracknet_device: str = 'auto',
     tracknet_vis_threshold: float = 0.15,
+    wfbarnet_weights: str = '',
+    wfbarnet_threshold: float = 0.35,
     progress_callback: Callable[[int, int], None] | None = None,
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
+    if model == 'wfbarnet':
+        from .wfbarnet import process_video_wfbarnet
+        return process_video_wfbarnet(
+            video_path, calibration_dir, debug_dir, wfbarnet_weights, tracknet_device,
+            wfbarnet_threshold, progress_callback,
+        )
+    if model not in {'tracknet', 'motion_bright_baseline'}:
+        raise ValueError(f'Unknown shuttle model: {model}')
     if model == 'tracknet':
         return process_video_tracknet(
             video_path=video_path,
@@ -439,6 +471,7 @@ def process_video(
     previous_gray: np.ndarray | None = None
     prev_point: tuple[float, float] | None = None
     prev_velocity: tuple[float, float] | None = None
+    recent_velocities: list[tuple[float, float]] = []
     missing_count = 0
     frame_id = 0
     rally_id = rally_id_from_stem(video_path.stem)
@@ -460,6 +493,14 @@ def process_video(
         if previous_gray is not None:
             diff = cv2.absdiff(filtered_gray, previous_gray)
             _, diff_mask = cv2.threshold(diff, diff_threshold, 255, cv2.THRESH_BINARY)
+            predicted = None
+            if prev_point is not None:
+                predicted = prev_point
+                if prev_velocity is not None:
+                    predicted = (
+                        prev_point[0] + prev_velocity[0],
+                        prev_point[1] + prev_velocity[1],
+                    )
             candidates = candidate_points(
                 diff_mask,
                 gray,
@@ -468,6 +509,8 @@ def process_video(
                 min_candidate_area=min_candidate_area,
                 max_candidate_area=max_candidate_area,
                 max_candidate_size=max_candidate_size,
+                search_center=predicted,
+                search_radius=max_jump * 1.35 if predicted is not None else None,
             )
             chosen = choose_candidate(
                 candidates,
@@ -486,7 +529,13 @@ def process_video(
                 visibility = 1
                 visible_rows += 1
                 if prev_point is not None:
-                    prev_velocity = (point[0] - prev_point[0], point[1] - prev_point[1])
+                    current_velocity = (point[0] - prev_point[0], point[1] - prev_point[1])
+                    recent_velocities.append(current_velocity)
+                    recent_velocities = recent_velocities[-3:]
+                    prev_velocity = (
+                        float(np.median([velocity[0] for velocity in recent_velocities])),
+                        float(np.median([velocity[1] for velocity in recent_velocities])),
+                    )
                 prev_point = point
                 missing_count = 0
             elif prev_point is not None and prev_velocity is not None and missing_count < max_missing_frames:
@@ -508,11 +557,13 @@ def process_video(
                     prev_point = None
                     prev_velocity = None
                     missing_count += 1
+                    recent_velocities.clear()
             else:
                 missing_count += 1
                 if missing_count > max_missing_frames:
                     prev_point = None
                     prev_velocity = None
+                    recent_velocities.clear()
         previous_gray = filtered_gray
 
         rows.append(
@@ -570,6 +621,8 @@ def track_shuttle(
     tracknet_weights: str = '',
     tracknet_device: str = 'auto',
     tracknet_vis_threshold: float = 0.15,
+    wfbarnet_weights: str = '',
+    wfbarnet_threshold: float = 0.35,
     progress_callback: Callable[[int, int], None] | None = None,
 ) -> int:
     videos = iter_video_paths(input_path)
@@ -578,7 +631,7 @@ def track_shuttle(
         capture = cv2.VideoCapture(str(video_path))
         frame_counts.append(int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0))
         capture.release()
-    multiplier = 2 if model == 'tracknet' else 1
+    multiplier = 2 if model in {'tracknet', 'wfbarnet'} else 1
     work_units = [frame_count * multiplier for frame_count in frame_counts]
     total_work_units = sum(work_units)
     completed_work_units = 0
@@ -609,6 +662,8 @@ def track_shuttle(
             tracknet_weights=tracknet_weights,
             tracknet_device=tracknet_device,
             tracknet_vis_threshold=tracknet_vis_threshold,
+            wfbarnet_weights=wfbarnet_weights,
+            wfbarnet_threshold=wfbarnet_threshold,
             progress_callback=report_video_progress,
         )
         all_rows.extend(rows)
@@ -718,7 +773,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         '--model',
-        choices=['motion_bright_baseline', 'tracknet'],
+        choices=['motion_bright_baseline', 'tracknet', 'wfbarnet'],
         default='motion_bright_baseline',
         help='Shuttle detection model. "tracknet" uses the multi-frame TrackNet detector.',
     )
@@ -740,6 +795,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=0.15,
         help='TrackNet heatmap peak threshold for a frame to count as a visible detection.',
     )
+    parser.add_argument('--wfbarnet-weights', default='', help='WFBARNet TrackNetV3 checkpoint.')
+    parser.add_argument('--wfbarnet-threshold', type=float, default=0.35)
     return parser
 
 
@@ -764,6 +821,8 @@ def main(argv: list[str] | None = None) -> int:
         tracknet_weights=args.tracknet_weights,
         tracknet_device=args.tracknet_device,
         tracknet_vis_threshold=args.tracknet_vis_threshold,
+        wfbarnet_weights=args.wfbarnet_weights,
+        wfbarnet_threshold=args.wfbarnet_threshold,
     )
 
 

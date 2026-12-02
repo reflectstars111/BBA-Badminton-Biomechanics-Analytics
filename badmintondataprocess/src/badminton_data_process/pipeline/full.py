@@ -90,6 +90,11 @@ def validate_full_analysis_environment(
                     )
 
     shuttle = cfg.shuttle_tracking
+    if shuttle.model == "wfbarnet":
+        from badminton_data_process.tracking.shuttle.wfbarnet import runtime_identity
+        runtime_identity(
+            str(_resolve_project_path(shuttle.wfbarnet_weights, project_root)),
+        )
     if shuttle.model == "tracknet":
         weights = _resolve_project_path(shuttle.tracknet_weights, project_root)
         if not weights.is_file():
@@ -261,6 +266,14 @@ def build_analysis_summary(run_dir: Path) -> dict[str, Any]:
                 run_dir / "outputs" / "biomechanics" / "biomechanics_match_summary.json"
             ),
             "manifest": str(manifest_path),
+            **{key: str(path) for key, path in (
+                ("shuttle_3d_csv", run_dir / "outputs/shuttle_3d/trajectory.csv"),
+                ("shuttle_3d_json", run_dir / "outputs/shuttle_3d/summary.json"),
+                ("shuttle_3d_plot", run_dir / "outputs/shuttle_3d/trajectory.png"),
+            ) if path.is_file()},
+            **({"shot_speeds_csv": str(run_dir / "outputs/shuttle_speed/shot_speeds.csv"),
+                "shot_speeds_json": str(run_dir / "outputs/shuttle_speed/shot_speeds.json")}
+               if config.get("shot_speed", {}).get("enabled") else {}),
         },
     }
 

@@ -20,6 +20,17 @@ WIDTH = 512
 HEIGHT = 288
 VIS_THRESHOLD = 0.15
 
+# Post-processing of the heatmap. The network also fires on bright round objects
+# in the arena (sponsor logos, arena lights), so the strongest peak is not
+# always the shuttle. Candidates are therefore associated with the predicted
+# position of an already established track instead of being taken blindly.
+CANDIDATE_FLOOR = 0.20
+MAX_CANDIDATES = 10
+LOCAL_MAX_KERNEL = 7
+MOTION_GATE_RATIO = 0.045
+MAX_STEP_RATIO = 0.12
+MAX_MISSES_BEFORE_RESET = 10
+
 
 class _Conv2DBlock(nn.Module):
     def __init__(self, in_dim: int, out_dim: int) -> None:
@@ -111,6 +122,25 @@ def _largest_blob_center(binary: np.ndarray) -> tuple[float, float] | None:
     return x + w / 2.0, y + h / 2.0
 
 
+def _peak_candidates(
+    heatmap: np.ndarray,
+    floor: float,
+    max_candidates: int = MAX_CANDIDATES,
+    kernel: int = LOCAL_MAX_KERNEL,
+) -> list[tuple[float, float, float]]:
+    """Local maxima of the heatmap as (confidence, x, y), strongest first."""
+    if heatmap.size == 0:
+        return []
+    dilated = cv2.dilate(heatmap, np.ones((kernel, kernel), np.float32))
+    mask = (heatmap >= dilated) & (heatmap >= floor)
+    ys, xs = np.nonzero(mask)
+    if len(xs) == 0:
+        return []
+    values = heatmap[ys, xs]
+    order = np.argsort(values)[::-1][:max_candidates]
+    return [(float(values[index]), float(xs[index]), float(ys[index])) for index in order]
+
+
 class TrackNetDetector:
     """ShuttleDetector backed by a trained TrackNetV3 checkpoint.
 
@@ -195,34 +225,79 @@ class TrackNetDetector:
         progress_callback = context.get("progress_callback")
         if callable(progress_callback):
             progress_callback(0, len(frames))
+        scale_x = float(width) / WIDTH
+        scale_y = float(height) / HEIGHT
+        gate_base = max(24.0, MOTION_GATE_RATIO * width)
+        max_step = MAX_STEP_RATIO * width
+        previous: tuple[float, float] | None = None
+        velocity = (0.0, 0.0)
+        misses = 0
         with torch.no_grad():
             for start in range(len(frames)):
                 x = self._build_input(frames, median_chw, start)
                 tensor = torch.from_numpy(x).unsqueeze(0).to(self.device)
                 heatmap = self._model(tensor).squeeze(0)[self._seq_len - 1].cpu().numpy()
-                peak = float(heatmap.max())
-                if peak < self.vis_threshold:
+                candidates = [
+                    (confidence, cx * scale_x, cy * scale_y)
+                    for confidence, cx, cy in _peak_candidates(
+                        heatmap, min(self.vis_threshold, CANDIDATE_FLOOR)
+                    )
+                ]
+
+                chosen: tuple[float, float, float] | None = None
+                if candidates:
+                    if previous is None:
+                        strongest = candidates[0]
+                        if strongest[0] >= self.vis_threshold:
+                            chosen = strongest
+                    else:
+                        predicted = (previous[0] + velocity[0], previous[1] + velocity[1])
+                        gate = gate_base * (1.0 + 0.45 * misses)
+                        best_score = -1e9
+                        for confidence, cx, cy in candidates:
+                            if confidence < self.vis_threshold:
+                                continue
+                            distance = math.hypot(cx - predicted[0], cy - predicted[1])
+                            if distance > gate:
+                                continue
+                            score = confidence * 3.0 - distance / gate
+                            if score > best_score:
+                                best_score = score
+                                chosen = (confidence, cx, cy)
+
+                if chosen is None:
+                    misses += 1
+                    if previous is not None:
+                        previous = (previous[0] + velocity[0], previous[1] + velocity[1])
+                        velocity = (velocity[0] * 0.65, velocity[1] * 0.65)
+                        if misses > MAX_MISSES_BEFORE_RESET:
+                            previous = None
+                            velocity = (0.0, 0.0)
                     detections.append(
                         {"frame_id": start, "x": None, "y": None, "confidence": 0.0, "visibility": 0}
                     )
                 else:
-                    binary = (heatmap > self.vis_threshold).astype(np.uint8)
-                    center = _largest_blob_center(binary)
-                    if center is None:
-                        detections.append(
-                            {"frame_id": start, "x": None, "y": None, "confidence": 0.0, "visibility": 0}
+                    confidence, cx, cy = chosen
+                    if previous is not None:
+                        step = (cx - previous[0], cy - previous[1])
+                        magnitude = math.hypot(step[0], step[1])
+                        if magnitude > max_step and magnitude > 0:
+                            step = (step[0] * max_step / magnitude, step[1] * max_step / magnitude)
+                        velocity = (
+                            0.6 * velocity[0] + 0.4 * step[0],
+                            0.6 * velocity[1] + 0.4 * step[1],
                         )
-                    else:
-                        cx, cy = center
-                        detections.append(
-                            {
-                                "frame_id": start,
-                                "x": round(cx * width / WIDTH, 2),
-                                "y": round(cy * height / HEIGHT, 2),
-                                "confidence": round(peak, 3),
-                                "visibility": 1,
-                            }
-                        )
+                    previous = (cx, cy)
+                    misses = 0
+                    detections.append(
+                        {
+                            "frame_id": start,
+                            "x": round(cx, 2),
+                            "y": round(cy, 2),
+                            "confidence": round(confidence, 3),
+                            "visibility": 1,
+                        }
+                    )
                 if callable(progress_callback) and (
                     start + 1 == len(frames) or (start + 1) % 10 == 0
                 ):

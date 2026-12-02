@@ -316,6 +316,9 @@ class RtmposeImplementation:
                     "CUDAExecutionProvider. Install onnxruntime-gpu and remove the CPU-only "
                     "onnxruntime package."
                 )
+            # CUDA libraries bundled with PyTorch may not be on the loader path.
+            if hasattr(ort, "preload_dlls"):
+                ort.preload_dlls()
         if bool(self.detector_model) != bool(self.pose_model):
             raise RuntimeError(
                 "rtmpose_detector_model and rtmpose_pose_model must be configured together"

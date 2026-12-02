@@ -1,0 +1,69 @@
+# A user-declared gameplay-only clip from a generic low camera. It deliberately
+# does not reuse any frozen sample's manual homography.
+main_view:
+  sample_every: 15
+  threshold: 0.0
+  max_reject_score: 1.0
+  min_segment_seconds: 0.1
+  max_gap_seconds: 21600.0
+
+rally_segmentation:
+  sample_every: 10
+  min_rally_seconds: 0.1
+  max_rally_seconds: 21600.0
+  max_gap_seconds: 21600.0
+  pre_context_seconds: 0.0
+  post_context_seconds: 0.0
+  min_active_samples: 1
+  min_motion_score: 0.0
+  max_motion_score: 1.0
+  min_center_green_ratio: 0.0
+  min_bottom_green_ratio: 0.0
+  min_line_ratio: 0.0
+  min_top_green_ratio: 0.0
+  min_middle_green_ratio: 0.0
+  max_left_right_green_diff: 1.0
+  min_top_dark_ratio: 0.0
+  min_middle_edge_ratio: 0.0
+
+court_calibration:
+  reference_points: null
+  detector: hough_low_angle
+  min_line_support: 0.45
+  min_area_ratio: 0.08
+  max_out_of_bounds_ratio: 0.25
+  stability_corner_rmse_ratio: 0.05
+  min_stable_candidates: 2
+
+player_tracking:
+  detector: rtmpose
+  roles: [near, far]
+  court_mask_margin_ratio: 0.025
+  pose_keypoint_confidence: 0.35
+  pose_min_keypoints: 5
+  rtmpose_mode: balanced
+  rtmpose_backend: onnxruntime
+  rtmpose_device: cuda
+
+shuttle_tracking:
+  model: tracknet
+  tracknet_weights: ../weights/tracknet/ckpts/TrackNet_best.pt
+  tracknet_device: cuda
+  tracknet_vis_threshold: 0.15
+  max_missing_frames: 0
+
+smoothing:
+  shuttle_max_interpolation_displacement_px: 80.0
+
+demo_rendering:
+  enabled: true
+  output_filename: badminton_full_analysis.mp4
+  max_rallies: null
+  show_topdown: true
+  show_stats: true
+  browser_compatible: true
+
+shot_speed:
+  enabled: true
+  contact_source: hitnet
+  hitnet_min_confidence: 0.30

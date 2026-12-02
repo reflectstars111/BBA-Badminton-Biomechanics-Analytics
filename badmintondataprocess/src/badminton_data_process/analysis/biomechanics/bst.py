@@ -89,6 +89,23 @@ _ENGLISH = {
     "未知球種": "unknown",
 }
 
+STROKE_GROUP_LABELS = {
+    "short_serve": ("发球", "Serve"),
+    "long_serve": ("发球", "Serve"),
+    "clear": ("高远球", "Clear"),
+    "slice": ("吊球", "Drop"),
+    "transitional_slice": ("吊球", "Drop"),
+    "smash": ("杀球", "Smash"),
+    "half_smash": ("杀球", "Smash"),
+    "drive": ("平抽", "Drive"),
+    "rear_court_drive": ("平抽", "Drive"),
+    "defensive_drive": ("平抽", "Drive"),
+    "lift": ("挑球", "Lift"),
+    "defensive_lift": ("挑球", "Lift"),
+    "net_drop": ("网前小球", "Net shot"),
+    "cross_court_net": ("网前小球", "Net shot"),
+}
+
 
 @dataclass(frozen=True, slots=True)
 class BSTInput:
@@ -272,7 +289,7 @@ def build_bst_input(
 class BSTRuntime:
     def __init__(
         self,
-        repository: Path,
+        repository: Path | None,
         weights: Path,
         *,
         device: str,
@@ -283,9 +300,6 @@ class BSTRuntime:
     ) -> None:
         import torch
 
-        source = repository / "stroke_classification"
-        if not source.is_dir():
-            raise FileNotFoundError("bst_repository_missing")
         if not weights.is_file():
             raise FileNotFoundError("bst_weights_missing")
         selected_device = (
@@ -294,11 +308,17 @@ class BSTRuntime:
         )
         if selected_device == "cuda" and not torch.cuda.is_available():
             raise RuntimeError("bst_cuda_unavailable")
-        sys.path.insert(0, str(source))
-        try:
-            module = importlib.import_module("model.bst")
-        finally:
-            sys.path.pop(0)
+        if repository is None:
+            from badminton_data_process._vendor.wfbarnet.models import bst_model as module
+        else:
+            source = repository / "stroke_classification"
+            if not source.is_dir():
+                raise FileNotFoundError("bst_repository_missing")
+            sys.path.insert(0, str(source))
+            try:
+                module = importlib.import_module("model.bst")
+            finally:
+                sys.path.pop(0)
         architecture = getattr(module, model_name)
         pose_points = len(COCO_KEYPOINT_NAMES) + (
             len(BST_BONE_PAIRS) if pose_style == "JnB_bone" else 0
@@ -445,7 +465,7 @@ def classify_action_events_csv(
     player_tracks_csv: Path,
     shuttle_tracks_csv: Path,
     *,
-    repository: Path,
+    repository: Path | None,
     weights: Path,
     device: str,
     model_name: str,

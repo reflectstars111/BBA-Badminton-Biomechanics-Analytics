@@ -418,8 +418,9 @@ def test_pipeline_resume_after_tracking_keeps_player_config_available(
     )
 
     stages = _manifest(tmp_path, "resume_after_tracking")["stages"]
-    assert stages[-1]["name"] == "biomechanics_analysis"
+    assert stages[-1]["name"] == "shuttle_reconstruction_3d"
     assert stages[-1]["status"] == "success"
+    assert (tmp_path / "runs/resume_after_tracking/outputs/shuttle_3d/summary.json").is_file()
 
 
 def test_legacy_completed_demo_cannot_silently_insert_biomechanics_stage(

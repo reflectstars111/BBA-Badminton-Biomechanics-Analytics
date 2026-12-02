@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#182120;color:#edf5f1;font:14px system-ui,"Microsoft YaHei",sans-serif}
+header{display:flex;align-items:center;gap:10px;padding:10px 14px;flex-wrap:wrap}
+select,button{font:inherit;color:#edf5f1;background:#293b37;border:1px solid #546b63;border-radius:6px;padding:6px 10px}
+select{flex:1;min-width:140px}
+button{cursor:pointer}
+label{white-space:nowrap}
+#scene{width:100%;height:340px;display:block;touch-action:none;cursor:grab}
+#scene:active{cursor:grabbing}
+#details{padding:6px 14px;color:#e3eee8;min-height:42px}
+.legend{padding:0 14px 8px;color:#a9c4b8;font-size:12px}
+</style>
+</head>
+<body>
+<header>
+ <button id="prev" type="button" aria-label="上一拍">‹</button>
+ <select id="shots" aria-label="选择拍次"></select>
+ <button id="next" type="button" aria-label="下一拍">›</button>
+ <label><input type="checkbox" id="sync" checked> 同步视频</label>
+ <button id="reset" type="button">复位</button>
+</header>
+<canvas id="scene" aria-label="可旋转三维羽毛球场"></canvas>
+<div id="details" role="status"></div>
+<div class="legend">拖动旋转 · 滚轮缩放 · 绿线为估计球路 · 圆点为当前球位 · 高度单位 m</div>
+<script>
+const data = __BBA_TRAJECTORY_DATA__;
+const canvas = document.getElementById("scene"), ctx = canvas.getContext("2d");
+const select = document.getElementById("shots"), sync = document.getElementById("sync");
+const details = document.getElementById("details");
+const reasons = {
+  insufficient_observed_frames:"可见球帧不足", incomplete_track_between_contacts:"球轨迹不连续",
+  trajectory_fit_failed:"飞行拟合失败", high_reprojection_error:"重投影误差过高",
+  flight_duration_out_of_range:"飞行时间超出范围"
+};
+const initialView = {yaw: 0, pitch: 0.66, zoom: 1};
+let {yaw, pitch, zoom} = initialView;
+let selected = Math.max(0, data.shots.findIndex(shot => shot.points.length > 1));
+let now = null, drag = null, dirty = true;
+let pendingSeek = null;
+for (const [i, shot] of data.shots.entries()) {
+  const option = document.createElement("option");
+  option.value = i;
+  const coverage = !shot.points.length ? "无三维解" : shot.reconstruction_span === "partial" ? "局部三维" : "有三维";
+  option.textContent = `回合 ${shot.rally} · 第 ${shot.shot} 拍 · ${coverage} · ${shot.label}${shot.source ? " · " + shot.source : ""}`;
+  select.append(option);
+}
+select.value = selected;
+function video() {
+  try { return parent.document.querySelector(".results-video video"); }
+  catch (_) { return null; }
+}
+function seek(index) {
+  selected = Math.max(0, Math.min(data.shots.length - 1, index));
+  select.value = selected;
+  const shot = data.shots[selected], player = video();
+  const frames = shot.points;
+  const sample = frames.length ? frames[Math.floor(frames.length / 2)][0] : shot.first_frame;
+  const target = shot.start === null ? null : shot.start + (sample - shot.first_frame) / data.fps;
+  if (player && sync.checked && target !== null) {
+    pendingSeek = target;
+    player.currentTime = target;
+  }
+  now = target;
+  dirty = true;
+}
+select.addEventListener("change", () => seek(Number(select.value)));
+document.getElementById("prev").onclick = () => seek(selected - 1);
+document.getElementById("next").onclick = () => seek(selected + 1);
+document.getElementById("reset").onclick = () => {
+  ({yaw, pitch, zoom} = initialView);
+  dirty = true;
+};
+sync.onchange = () => { dirty=true; };
+canvas.addEventListener("pointerdown", e => {
+  drag=[e.clientX,e.clientY]; canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener("pointermove", e => {
+  if (!drag) return;
+  // Drag the foreground toward the pointer, then orbit around the court center.
+  yaw+=(e.clientX-drag[0])*.009;
+  pitch=Math.max(.12,Math.min(1.48,pitch+(e.clientY-drag[1])*.007));
+  drag=[e.clientX,e.clientY]; dirty=true;
+});
+for (const event of ["pointerup","pointercancel"]) canvas.addEventListener(event,()=>{drag=null;});
+canvas.addEventListener("wheel", e => {
+  e.preventDefault(); zoom=Math.max(.65,Math.min(2.4,zoom*Math.exp(-e.deltaY*.001))); dirty=true;
+},{passive:false});
+new ResizeObserver(()=>{dirty=true;}).observe(canvas);
+function draw() {
+  const W=canvas.clientWidth,H=canvas.clientHeight,dpr=devicePixelRatio||1;
+  if (!W||!H) return;
+  canvas.width=Math.round(W*dpr); canvas.height=Math.round(H*dpr);
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.fillStyle="#182120";ctx.fillRect(0,0,W,H);
+  const scale=Math.min(W/19,H/13)*zoom, ca=Math.cos(yaw),sa=Math.sin(yaw);
+  function project(p) {
+    const x=p[0]-3.05,y=p[1]-6.7,z=p[2];
+    // BBA: +x is court right, +y is away from the near baseline, +z is up.
+    // Canvas +y points down, so both away and up project toward smaller rows.
+    return [W*.5+scale*(ca*x-sa*y),H*.62-scale*(Math.sin(pitch)*(sa*x+ca*y)+Math.cos(pitch)*z)];
+  }
+  function path(points,color,width=1,close=false,fill=null) {
+    ctx.beginPath(); points.forEach((p,i)=>{const [x,y]=project(p); if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);});
+    if(close)ctx.closePath(); if(fill){ctx.fillStyle=fill;ctx.fill();}
+    ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
+  }
+  path([[0,0,0],[6.1,0,0],[6.1,13.4,0],[0,13.4,0]],"#d5e6de",1.6,true,"#24423a");
+  for (const x of [.46,5.64]) path([[x,0,0],[x,13.4,0]],"#d5e6de");
+  for (const y of [.76,4.72,8.68,12.64]) path([[0,y,0],[6.1,y,0]],"#d5e6de");
+  path([[3.05,0,0],[3.05,4.72,0]],"#d5e6de");
+  path([[3.05,8.68,0],[3.05,13.4,0]],"#d5e6de");
+  path([[0,6.7,0],[6.1,6.7,0],[6.1,6.7,1.55],[0,6.7,1.55]],"#b0c9bc",1.4,true,"#a9bcb333");
+  for (let x=.5;x<6.1;x+=.5)path([[x,6.7,0],[x,6.7,1.55]],"#90aa9b55");
+  ctx.font="13px system-ui";
+  ctx.textAlign="center";
+  for (const [y,label] of [[-0.8,"近端"],[14.2,"远端"]]) {
+    const [x, row]=project([3.05,y,0]);
+    ctx.fillStyle="#b9d3c8";ctx.fillText(label,x,row+4);
+  }
+  const shot=data.shots[selected];
+  if (!shot) return;
+  const points=shot.points;
+  if(points.length){
+    path(points.map(p=>p.slice(1)),"#59b996",3);
+    const frame=now!==null&&shot.start!==null ? shot.first_frame+(now-shot.start)*data.fps : points[0][0];
+    const visible=points.filter(p=>p[0]<=frame);
+    if(visible.length)path(visible.map(p=>p.slice(1)),"#39e8a1",3.5);
+    if(frame>=points[0][0]&&frame<=points[points.length-1][0]+1){
+      const point=visible[visible.length-1]||points[0], [x,y]=project(point.slice(1));
+      ctx.beginPath();ctx.arc(x,y,5.5,0,Math.PI*2);ctx.fillStyle="#43f5ab";ctx.fill();
+      details.textContent=`第 ${shot.shot} 拍 · ${shot.player==="near"?"近端":"远端"} · ${shot.label}${[shot.source,shot.label_note].filter(Boolean).map(value=>" · "+value).join("")}${shot.confidence===null?"":" "+Math.round(shot.confidence*100)+"%"} · 当前高度估计 ${point[3].toFixed(2)} m`;
+      return;
+    }
+  }
+  details.textContent=points.length?`第 ${shot.shot} 拍 · ${shot.label}${[shot.source,shot.label_note].filter(Boolean).map(value=>" · "+value).join("")} · ${points.length} 帧轨迹 · 当前时刻无可用三维球位`:`第 ${shot.shot} 拍 · ${shot.label} · ${reasons[shot.reason]||"未生成三维球路"}`;
+}
+function tick(){
+  const player=video();
+  if(sync.checked&&player&&Number.isFinite(player.currentTime)){
+    const t=player.currentTime;
+    if (pendingSeek !== null && player.seeking) {
+      if (dirty) { draw(); dirty = false; }
+      requestAnimationFrame(tick);
+      return;
+    }
+    pendingSeek = null;
+    const index=data.shots.findIndex(s=>s.start!==null&&t>=s.start&&t<s.end);
+    if(index>=0&&index!==selected){selected=index;select.value=index;dirty=true;}
+    if(now!==t){now=t;dirty=true;}
+  }
+  if(dirty){draw();dirty=false;}
+  requestAnimationFrame(tick);
+}
+tick();
+</script>
+</body>
+</html>

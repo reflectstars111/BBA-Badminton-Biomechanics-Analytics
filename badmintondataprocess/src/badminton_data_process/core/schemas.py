@@ -431,6 +431,7 @@ class StageName(str, Enum):
     VISUALIZATION = "visualization"
     TACTICAL_ANALYSIS = "tactical_analysis"
     BIOMECHANICS_ANALYSIS = "biomechanics_analysis"
+    SHUTTLE_RECONSTRUCTION_3D = "shuttle_reconstruction_3d"
     DEMO_RENDERING = "demo_rendering"
 
 

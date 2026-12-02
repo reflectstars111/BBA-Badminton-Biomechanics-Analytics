@@ -351,6 +351,10 @@ def calibrate_video(
     try:
         frame_by_index: dict[int, np.ndarray] = {}
         results: list[CalibrationValidationResult] = []
+        learned_engines = None
+        if reference_points is None and detector in {"courtkeynet", "shuttlecourt_seg", "court_pose", "monotrack", "opencv", "learned_hybrid"}:
+            from .learned import create_detectors
+            learned_engines = create_detectors(detector)
         if reference_points is not None:
             frame, frame_index = representative_frame(capture)
             frame_by_index[frame_index] = frame
@@ -371,7 +375,12 @@ def calibrate_video(
             for frame_index in representative_frame_indices(frame_count):
                 frame = read_frame_at(capture, frame_index)
                 frame_by_index[frame_index] = frame
-                for candidate in _frame_candidates(frame, frame_index, detector):
+                if learned_engines is not None:
+                    from .learned import learned_candidates
+                    candidates = learned_candidates(frame, frame_index, learned_engines)
+                else:
+                    candidates = _frame_candidates(frame, frame_index, detector)
+                for candidate in candidates:
                     results.append(validate_calibration_candidate(frame, candidate, thresholds=thresholds))
             selected, stable_frames = select_stable_calibration(
                 results,
@@ -473,7 +482,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--reference-points", default=None)
     parser.add_argument(
         "--detector",
-        choices=("contour", "hough", "hybrid", "hough_low_angle"),
+        choices=("contour", "hough", "hybrid", "hough_low_angle", "courtkeynet", "shuttlecourt_seg", "court_pose", "monotrack", "opencv", "learned_hybrid"),
         default="contour",
     )
     parser.add_argument("--min-line-support", type=float, default=0.15)

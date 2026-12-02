@@ -53,6 +53,7 @@ from badminton_data_process.tracking.player.pose import PoseRuntimeConfig
 from badminton_data_process.tracking.shuttle.tracking import track_shuttle
 from badminton_data_process.visualization.tracking import main as visualize_tracking_main
 from badminton_data_process.visualization.demo import render_demo
+from badminton_data_process.analysis.shot_speed import analyze_shot_speeds, SPEED_FIELDS
 
 
 PLAYER_SUMMARY_REQUIRED_FIELDS = {"video_stem", "status", "track_rows"}
@@ -95,6 +96,62 @@ def _artifact_path(value: str, project_root: Path) -> Path:
     return path if path.is_absolute() else project_root / path
 
 
+def run_hitnet_detector(
+    run_dir: Path, project_root: Path, model: str = "", python: str = "", half_rate: bool | None = None
+) -> Path | None:
+    """Run the adapted HitNet in its own venv and return the hits CSV.
+
+    The detector needs TensorFlow, which the analysis venv deliberately does not
+    carry, so it runs as a subprocess. Returns None (caller falls back to the
+    heuristic detector) when the interpreter or weights are missing.
+
+    `half_rate` defaults to auto: the model was trained on ~30 fps broadcast, so
+    60 fps footage is sampled every second frame. Feeding 60 fps directly makes
+    one stroke fire twice, a few frames apart.
+    """
+    import subprocess
+    import sys
+
+    # The CLI can be launched from inside the package directory, so walk up to
+    # the checkout that actually owns venvs/ and tools/.
+    root = Path(project_root)
+    for _ in range(4):
+        if (root / "venvs" / "hitnet").is_dir() or (root / "tools" / "hitnet_infer_bba.py").is_file():
+            break
+        if root.parent == root:
+            break
+        root = root.parent
+    project_root = root
+    interpreter = Path(python) if python else project_root / "venvs" / "hitnet" / "bin" / "python"
+    script = project_root / "tools" / "hitnet_infer_bba.py"
+    weights = Path(model) if model else project_root / "third_party" / "adapted-hitnet" / "hitnet_model.h5"
+    if not (interpreter.is_file() and script.is_file() and weights.is_file()):
+        print(f"hitnet: unavailable ({interpreter}, {script}, {weights}); using heuristic contacts")
+        return None
+    if half_rate is None:
+        half_rate = False
+        first = next(iter(sorted((run_dir / "rallies").glob("*.mp4"))), None)
+        if first is not None:
+            import cv2
+
+            capture = cv2.VideoCapture(str(first))
+            fps = float(capture.get(5) or 0.0)
+            capture.release()
+            half_rate = fps >= 45.0
+    command = [str(interpreter), str(script), "--run-dir", str(run_dir), "--model", str(weights)]
+    if half_rate:
+        command.append("--half-rate")
+    print("hitnet:", " ".join(command))
+    completed = subprocess.run(command, capture_output=True, text=True)
+    if completed.stdout.strip():
+        print(completed.stdout.strip()[-2000:])
+    if completed.returncode != 0:
+        print("hitnet failed:", completed.stderr.strip()[-2000:], file=sys.stderr)
+        return None
+    hits_csv = run_dir / "outputs" / "hitnet" / "hits.csv"
+    return hits_csv if hits_csv.is_file() else None
+
+
 def _analysis_mode_for_roles(roles: list[str]) -> str:
     return "near_only" if set(roles) == {"near"} else "experimental_two_player"
 
@@ -123,6 +180,20 @@ def run_pipeline(
     )
     context = RunContext(project_root, resolved_run_id, config, layout=layout)
     context.ensure()
+    wfbarnet_identity = None
+    if cfg.shuttle_tracking.model == "wfbarnet":
+        from badminton_data_process.tracking.shuttle.wfbarnet import runtime_identity
+        shuttle_cfg = cfg.shuttle_tracking
+        wfbarnet_identity = runtime_identity(
+            str(_artifact_path(shuttle_cfg.wfbarnet_weights, project_root)),
+        )
+        if not force and layout.manifest_json.is_file():
+            import json
+            saved = json.loads(layout.manifest_json.read_text(encoding="utf-8"))
+            for report in saved.get("stages", []):
+                if report.get("name") == StageName.SHUTTLE_TRACKING.value:
+                    if report.get("parameters", {}).get("wfbarnet_identity") != wfbarnet_identity:
+                        raise RuntimeError("WFBARNet source/weights changed; use a new run_id or --force")
     completed: set[StageName] = set() if force else context.resume()
     if completed and StageName.MAIN_VIEW not in completed:
         raise RuntimeError(
@@ -485,7 +556,9 @@ def run_pipeline(
             StageName.SHUTTLE_TRACKING,
             inputs=[str(rallies_csv), str(calibration_dir)],
             outputs=[str(shuttle_csv), str(shuttle_summary_csv)],
-            parameters=asdict(shuttle_cfg),
+            parameters={**asdict(shuttle_cfg), **(
+                {"wfbarnet_identity": wfbarnet_identity} if wfbarnet_identity is not None else {}
+            )},
         ) as stage:
             stage.accept_legacy(
                 track_shuttle(
@@ -504,7 +577,9 @@ def run_pipeline(
                     direction_weight=shuttle_cfg.direction_weight,
                     speed_weight=shuttle_cfg.speed_weight,
                     model=shuttle_cfg.model,
-                    tracknet_weights=shuttle_cfg.tracknet_weights,
+                    wfbarnet_weights=str(_artifact_path(shuttle_cfg.wfbarnet_weights, project_root)),
+                    wfbarnet_threshold=shuttle_cfg.wfbarnet_threshold,
+                    tracknet_weights=str(_artifact_path(shuttle_cfg.tracknet_weights, project_root)),
                     tracknet_device=shuttle_cfg.tracknet_device,
                     tracknet_vis_threshold=shuttle_cfg.tracknet_vis_threshold,
                     progress_callback=(
@@ -689,6 +764,10 @@ def run_pipeline(
                 )
             )
 
+    if cfg.tactical_analysis.extended_review:
+        from badminton_data_process.analysis.extended import export_extended_review
+        export_extended_review(layout.run_dir)
+
     biomechanics_cfg = cfg.biomechanics_analysis
     if (
         biomechanics_cfg.enabled
@@ -761,7 +840,7 @@ def run_pipeline(
                     shuttle_smoothed_csv,
                     repository=_artifact_path(
                         biomechanics_cfg.bst_repository, project_root
-                    ),
+                    ) if biomechanics_cfg.bst_repository else None,
                     weights=_artifact_path(
                         biomechanics_cfg.bst_weights, project_root
                     ),
@@ -816,6 +895,40 @@ def run_pipeline(
         context.write_manifest()
         return run_dir
 
+    hitnet_hits = None
+    if StageName.SHUTTLE_RECONSTRUCTION_3D not in completed:
+        # Older runs can reuse their tracks. Rerender after adding the new stage.
+        if StageName.DEMO_RENDERING in completed:
+            context.reports = [r for r in context.reports if r.name != StageName.DEMO_RENDERING]
+            completed.discard(StageName.DEMO_RENDERING)
+        from badminton_data_process.analysis.monotrack import METHOD, TRAJECTORY_FIELDS, reconstruct_rallies
+
+        with stage_report(
+            context, StageName.SHUTTLE_RECONSTRUCTION_3D,
+            inputs=[str(rallies_csv), str(layout.shuttle_tracks_csv), str(layout.player_tracks_csv),
+                    str(action_events_csv), str(calibration_dir)],
+            outputs=[str(layout.shuttle_3d_csv), str(layout.shuttle_3d_json), str(layout.shuttle_3d_plot)],
+            parameters={"method": METHOD, "net_top_points": cfg.shot_speed.net_top_points},
+        ) as stage:
+            if cfg.shot_speed.contact_source == "hitnet":
+                hitnet_hits = run_hitnet_detector(
+                    layout.run_dir, project_root, model=cfg.shot_speed.hitnet_model,
+                    python=cfg.shot_speed.hitnet_python,
+                )
+            reconstruction = reconstruct_rallies(
+                rallies_csv, layout.shuttle_tracks_csv, layout.player_tracks_csv,
+                action_events_csv, calibration_dir, layout.shuttle_3d_csv, layout.shuttle_3d_json,
+                plot_path=layout.shuttle_3d_plot, net_top_points=cfg.shot_speed.net_top_points,
+                hitnet_hits_csv=hitnet_hits, min_hit_confidence=cfg.shot_speed.hitnet_min_confidence,
+                progress_callback=progress_callback,
+            )
+            stage.require_artifact(inspect_csv(layout.shuttle_3d_csv, name="estimated 3D flight samples",
+                                               min_rows=0, required_fields=TRAJECTORY_FIELDS))
+            stage.require_artifact(inspect_file(layout.shuttle_3d_json, name="3D reconstruction summary"))
+            if reconstruction["estimated_shots"]:
+                stage.require_artifact(inspect_file(layout.shuttle_3d_plot, name="3D trajectory plot"))
+            stage.complete(f'{reconstruction["estimated_shots"]}/{reconstruction["candidate_shots"]} flights estimated')
+
     demo_cfg = cfg.demo_rendering
     demo_output = layout.demo_output(demo_cfg.output_filename)
     demo_intermediate = layout.demo_intermediate_output(demo_cfg.output_filename)
@@ -833,9 +946,31 @@ def run_pipeline(
                 str(action_events_csv),
                 str(swing_phases_csv),
             ],
-            outputs=[str(demo_intermediate), str(demo_output)],
-            parameters=asdict(demo_cfg),
+            outputs=[str(demo_intermediate), str(demo_output)] + (
+                [str(layout.shot_speeds_csv), str(layout.shot_speeds_json)] if cfg.shot_speed.enabled else []
+            ),
+            parameters={**asdict(demo_cfg), "shot_speed": asdict(cfg.shot_speed)},
         ) as stage:
+            if cfg.shot_speed.enabled:
+                if StageName.SHUTTLE_RECONSTRUCTION_3D in completed and cfg.shot_speed.contact_source == "hitnet":
+                    hitnet_hits = run_hitnet_detector(
+                        layout.run_dir,
+                        project_root,
+                        model=cfg.shot_speed.hitnet_model,
+                        python=cfg.shot_speed.hitnet_python,
+                    )
+                analyze_shot_speeds(
+                    rallies_csv, layout.shuttle_tracks_csv, action_events_csv, calibration_dir,
+                    layout.player_tracks_csv, layout.shot_speeds_csv, layout.shot_speeds_json,
+                    net_top_points=cfg.shot_speed.net_top_points,
+                    hitnet_hits_csv=hitnet_hits,
+                    hitnet_min_confidence=cfg.shot_speed.hitnet_min_confidence,
+                    contact_height_m=cfg.shot_speed.contact_height_m,
+                )
+                stage.require_artifact(inspect_csv(layout.shot_speeds_csv,
+                    name="outgoing shuttle speed estimates", required_fields=SPEED_FIELDS))
+                stage.require_artifact(inspect_file(layout.shot_speeds_json,
+                    name="outgoing speed evidence and refusal reasons"))
             render_target = demo_intermediate if demo_cfg.browser_compatible else demo_output
             render_demo(
                 rallies_csv=rallies_csv,
@@ -853,6 +988,7 @@ def run_pipeline(
                 show_topdown=demo_cfg.show_topdown,
                 show_stats=demo_cfg.show_stats,
                 codec=demo_cfg.codec,
+                shot_speeds_csv=layout.shot_speeds_csv if cfg.shot_speed.enabled else None,
             )
             if demo_cfg.browser_compatible:
                 stage.require_artifact(

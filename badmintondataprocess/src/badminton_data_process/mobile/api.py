@@ -130,7 +130,16 @@ def create_app(store=None):
     @app.middleware("http")
     async def limits(request: Request, call_next):
         request.state.request_id = uid("req")
-        if request.method in ("POST", "PUT", "PATCH"):
+        if (
+            request.method == "POST"
+            and request.url.path == "/api/v1/auth/logout"
+            and "content-length" not in request.headers
+        ):
+            # A reverse proxy may omit Content-Length: 0 or reframe the empty POST.
+            async for chunk in request.stream():
+                if chunk:
+                    return error(request, Problem(411, "LENGTH_REQUIRED", "请求需携带 Content-Length。"))
+        elif request.method in ("POST", "PUT", "PATCH"):
             limit = (
                 store.max_bytes + 65536 if request.url.path.rstrip("/") == "/api/v1/uploads" else 65536
             )

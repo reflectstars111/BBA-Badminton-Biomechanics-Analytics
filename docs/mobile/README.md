@@ -29,7 +29,7 @@ python -m badminton_data_process.mobile worker
 
 ## 手机端调用顺序
 
-下表路径相对 `/api/v1`。除 health、登录和可选注册以外，均需 `Authorization: Bearer <access_token>`。时间戳 created_at、updated_at 和 expires_at 均为 Unix 秒。错误体固定包含 error.code、message、request_id 和 retryable。请求参数请发送 JSON，上传使用 multipart。请求体必须有 Content-Length，不支持分块传输编码。
+下表路径相对 `/api/v1`。除 health、登录和可选注册以外，均需 `Authorization: Bearer <access_token>`。时间戳 created_at、updated_at 和 expires_at 均为 Unix 秒。错误体固定包含 error.code、message、request_id 和 retryable。请求参数请发送 JSON，上传使用 multipart。带请求体时必须发送 Content-Length，不支持分块上传。POST /auth/logout 发送空请求，代理省略 Content-Length 时也能退出。
 
 | 步骤 | 请求与行为 |
 | --- | --- |

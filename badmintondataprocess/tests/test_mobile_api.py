@@ -88,6 +88,21 @@ def test_session_and_revocation(store, client):
     assert client.get(BASE + "/auth/me", headers=headers).status_code == 401
 
 
+def test_bodyless_logout_behind_proxy(store, client):
+    _, headers = identify(store)
+
+    def without_length(path, body=b""):
+        req = client.build_request("POST", BASE + path, headers=headers, content=body)
+        req.headers.pop("content-length", None)
+        return client.send(req).status_code
+
+    assert without_length("/uploads") == 411
+    assert without_length("/auth/login") == 411
+    assert without_length("/auth/logout", b"unexpected") == 411
+    assert without_length("/auth/logout") == 204
+    assert client.get(BASE + "/auth/me", headers=headers).status_code == 401
+
+
 def test_published_routes_and_auth_contract(client):
     spec = client.get("/openapi.json").json()
     published = Path(__file__).resolve().parents[2] / "docs/mobile/openapi.json"

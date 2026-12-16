@@ -1,6 +1,6 @@
 # BBA 羽毛球复盘 App 前端交付说明
 
-接口草案 v0.1，2026 年 12 月 17 日。代码基线为 [feature/tactical-agent 分支](https://github.com/reflectstars111/BBA-Badminton-Biomechanics-Analytics/tree/feature/tactical-agent) 的 [dade456](https://github.com/reflectstars111/BBA-Badminton-Biomechanics-Analytics/commit/dade4563fff210d3f3b27e69373b1e1cd43863f2)。
+2026 年 12 月 17 日更新。真实后端已在 [功能分支](https://github.com/reflectstars111/BBA-Badminton-Biomechanics-Analytics/tree/feature/tactical-agent) 实现。请按 [服务启动与联调说明](mobile/README.md) 和 [OpenAPI v1](mobile/openapi.json) 接入，初版 Word 与模拟器保留用于需求讨论和离线开发。
 
 **首版目标**　球员用手机选一段单打录像，确认球场后提交。离开 App 再回来，能找到同一份报告。点开“吊球后为什么转为被动？”，播放器定位到本方起手、对方接球、本方第三拍，用户能看懂下一次练什么。
 
@@ -25,7 +25,7 @@
 | webui/coach_session.py、tactics/ | 逐拍复核、球种、攻防转换、画像与证据检索。 |
 | webui/next_shot.html、paired_views.js | 对照预判、训练记录及双机位研究原型。 |
 
-**联调现状**　上述能力运行在 Python、Gradio 或本机页面中。下一拍预览服务提供页面和视频。第 4 节的移动业务接口需要服务端实现，第 5 节的模拟服务可立即使用。前端不依赖 Gradio 回调编号、本机文件路径或模型权重。
+**联调现状**　第 4 节的移动业务接口在 `mobile/` 中。API 进程和计算进程需同时启动。真实服务需要 Bearer 凭证，提交分析时还要发送 Idempotency-Key。第 5 节的模拟服务不需要登录。前端不依赖 Gradio 回调编号、本机文件路径或模型权重。
 
 ## 2　从相册到一份可恢复的分析任务
 
@@ -72,9 +72,9 @@
 - **主动权**　五档处境从主动到被动，另有待核。三拍允许重叠，主动起手且对方受压的可判定窗口才进入第三拍分布。不可用作得分率或因果判断。
 - **单位**　通过标定的球员移动用 m 和 m/s。羽毛球画面速度用 px/s，离拍初速标“实验估计 km/h”。二维角度用 °，不从画面投影推算空中球落点。
 
-## 4　建议的移动接口与字段约定
+## 4　移动接口与字段约定
 
-**待实现的生产契约**　路径相对 /api/v1。前端将基址分为模拟、测试、正式三套。生产使用 HTTPS，每次请求由服务端校验身份与资源归属。上传用 multipart，其余业务请求及响应用 UTF-8 JSON，媒体单独按需加载。
+路径相对 /api/v1。前端将基址分为模拟、测试、正式三套。生产使用 HTTPS，每次业务请求由服务端校验身份与资源归属。上传用 multipart，其余业务请求及响应用 UTF-8 JSON，媒体单独按需加载。
 
 | 方法与相对路径 | 输入和成功结果 |
 | --- | --- |
@@ -131,7 +131,7 @@ python tools/mobile_mock.py --scenario success
 
 ### P1　复核、下一拍与训练记录
 
-- **逐拍复核**　确认或改方、补拍、排除、只标主动权和撤销。建议新增 POST /analyses/{id}/review-actions，样例 review_action 携带 revision。成功返回新版本并刷新统计，409 保留本次输入、重新加载后确认。处境与“本拍之后谁主动”分开编辑。
+- **逐拍复核**　确认或改方、补拍、排除、只标主动权和撤销。已提供 POST /analyses/{id}/review-actions，样例 review_action 携带 revision。成功返回新版本并刷新统计，409 保留本次输入、重新加载后确认。处境与“本拍之后谁主动”分开编辑。
 - **对照练习**　按同一选手、对手、场地端和起手档位选两段，停在对手触球时。先选 A、B 或待核，再揭晓第三拍。有复核提示的题不计分。显示与模型判断的一致性。
 - **个人训练**　确认身份与换边后保存比赛基线。另记训练日期、目标、尝试数和达成数。同一人同一目标比较，支持导入、导出和删除。
 

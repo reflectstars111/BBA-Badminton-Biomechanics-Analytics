@@ -135,7 +135,7 @@ def _reviewed_court_preview(video_path: str | Path, capture: cv2.VideoCapture, v
     return (
         overlay, cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), points,
         f"已为这段视频载入复核过的球场坐标（第 {frame_index} 帧）。"
-        "请核对黄色投影是否贴合原画白线，然后点击「确认球场」。",
+        "请核对黄色投影是否贴合原画白线，然后点击「确认球场」。", frame_index,
     )
 
 
@@ -143,6 +143,10 @@ def prepare_court_preview(
     video_path: str | Path,
     view_kind: str,
 ) -> tuple[np.ndarray, np.ndarray, list[float] | None, str]:
+    return preview_with_index(video_path, view_kind)[:4]
+
+
+def preview_with_index(video_path: str | Path, view_kind: str, requested: int | None = None):
     """Pick a court-like frame and overlay an uncommitted auto candidate.
 
     The preview is deliberately a confirmation gate, not an automatic promise:
@@ -159,11 +163,11 @@ def prepare_court_preview(
     fallback: np.ndarray | None = None
     sampled_indices: list[int] = []
     try:
-        reviewed = _reviewed_court_preview(video_path, capture, view_kind)
+        reviewed = _reviewed_court_preview(video_path, capture, view_kind) if requested is None else None
         if reviewed is not None:
             return reviewed
         frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-        sampled_indices = representative_frame_indices(frame_count)
+        sampled_indices = representative_frame_indices(frame_count) if requested is None else [requested]
         for frame_index in sampled_indices:
             frame = read_frame_at(capture, frame_index)
             if fallback is None:
@@ -201,6 +205,7 @@ def prepare_court_preview(
                 "请用下方的可见场线标定。选择两条纵线和两条横线，每条线点两个位置，"
                 "再点击「应用手动模型」。外角可以在画面之外。"
             ),
+            sampled_indices[0],
         )
     selected, frame = best
     base_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -219,6 +224,7 @@ def prepare_court_preview(
             f"{selected.quality.quality_score:.3f}，尚未确认。"
             "请检查黄色投影是否贴合原画白线，然后点击「确认球场」。"
         ),
+        int(selected.candidate.frame_index),
     )
 
 

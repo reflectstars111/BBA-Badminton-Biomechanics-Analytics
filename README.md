@@ -2,7 +2,7 @@
 
 **把一段普通比赛视频，转化为可观看、可量化、可复核的羽毛球运动表现报告。**
 
-手机端开发请先读 [前端交付说明](docs/mobile-handoff.md)（[Word 版](docs/mobile-handoff.docx)）。在仓库根目录运行 `python tools/mobile_mock.py` 即可用[示例数据](docs/mobile/fixtures.json)联调，模拟服务不接收真实比赛视频。
+手机端开发请先读 [前端交付说明](docs/mobile-handoff.md)（[初版 Word](docs/mobile-handoff.docx)）。[真实服务启动与联调](docs/mobile/README.md) 和 [OpenAPI](docs/mobile/openapi.json) 覆盖鉴权、上传、分析、复核与回放。无 GPU 开发环境可在仓库根目录运行 `python tools/mobile_mock.py` 使用[示例数据](docs/mobile/fixtures.json)。
 
 [中文](README.md) · [English](README_EN.md) · [一页倡议书](BBA_INITIATIVE_ZH.md) · [项目简介与合作计划](PROJECT_BRIEF_ZH.md) · [羽毛球 AI 教练研发路线图](docs/bba-coach-roadmap.md)
 

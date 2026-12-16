@@ -54,6 +54,7 @@ class WebAnalysisRequest:
     enable_shot_speed: bool = True
     net_top_points: list[float] | None = None
     shuttle_backend: str = "default"
+    shared_source: bool = False
 
 
 def shuttle_backend_overrides(root: Path, backend: str) -> dict[str, Any]:
@@ -165,9 +166,12 @@ def submit_cluster_analysis(
         "net_top_points": request.net_top_points,
         "shuttle_backend": request.shuttle_backend,
     }
-    shared_upload = request_dir / "uploads" / f"{request.run_id}{Path(request.input_video).suffix.lower()}"
-    shared_upload.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(request.input_video, shared_upload)
+    if request.shared_source:
+        shared_upload = request.input_video.resolve()
+    else:
+        shared_upload = request_dir / "uploads" / f"{request.run_id}{Path(request.input_video).suffix.lower()}"
+        shared_upload.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(request.input_video, shared_upload)
     payload["input_video"] = str(shared_upload)
     request_path = request_dir / f"{request.run_id}.json"
     request_path.write_text(json.dumps(payload, ensure_ascii=True), encoding="utf-8")

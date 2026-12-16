@@ -23,8 +23,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "httpx>=0.27,<1"]
 ui = ["gradio>=5.0,<6"]
+mobile = ["fastapi>=0.120,<1", "pydantic>=2.10,<3", "starlette>=0.49.1", "uvicorn>=0.34", "python-multipart>=0.0.22", "filelock>=3.19"]
 pose-gpu = ["onnxruntime-gpu==1.29.0"]
 biomechanics = [
   "scikit-learn>=1.8,<1.9",
@@ -42,6 +43,7 @@ biomechanics = [
 
 [project.scripts]
 bdp = "badminton_data_process.cli:main"
+bba-mobile = "badminton_data_process.mobile.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,0 +1,178 @@
+{
+  "upload": {
+    "upload_id": "u_demo",
+    "file_name": "demo.mp4",
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "frame_count": 426,
+    "duration_ms": 14200
+  },
+  "preview": {
+    "preview_id": "p_demo",
+    "upload_id": "u_demo",
+    "frame": 45,
+    "width": 1280,
+    "height": 720,
+    "media_url": "/api/v1/media/demo.mp4",
+    "reference_points": [
+      0.342,
+      0.374,
+      0.658,
+      0.374,
+      0.765,
+      0.894,
+      0.24,
+      0.894
+    ],
+    "warnings": [
+      "模拟预览，请核对四条外边线"
+    ]
+  },
+  "create": {
+    "upload_id": "u_demo",
+    "preview_id": "p_demo",
+    "input_kind": "clipped",
+    "view_kind": "overhead",
+    "reference_points": [
+      0.342,
+      0.374,
+      0.658,
+      0.374,
+      0.765,
+      0.894,
+      0.24,
+      0.894
+    ]
+  },
+  "report": {
+    "analysis_id": "a_demo",
+    "revision": 1,
+    "scope": "dual_side",
+    "identity_confirmed": false,
+    "calibration": "validated",
+    "media_url": "/api/v1/media/demo.mp4",
+    "players": [
+      {
+        "side": "near",
+        "distance_m": 8.5,
+        "avg_speed_mps": 1.7,
+        "eligibility": "eligible",
+        "reason": null
+      },
+      {
+        "side": "far",
+        "distance_m": 6,
+        "avg_speed_mps": 1.2,
+        "eligibility": "eligible",
+        "reason": null
+      }
+    ],
+    "strokes": [
+      {
+        "side": "near",
+        "label": "吊球",
+        "confirmed": 1,
+        "pending": 0
+      },
+      {
+        "side": "far",
+        "label": "网前小球",
+        "confirmed": 0,
+        "pending": 1
+      }
+    ],
+    "initiative": {
+      "eligibility": "experimental",
+      "pressure": 1,
+      "kept": 0,
+      "even": 0,
+      "lost": 1,
+      "pending": 0
+    },
+    "coach_cards": [
+      {
+        "side": "near",
+        "title": "吊球后第三拍转为受压",
+        "detail": "本例中，对方在低点击球，近端下一拍也转为低点。先看对手触球时的启动。",
+        "sample_size": 1,
+        "evidence_ids": [
+          "w1"
+        ],
+        "drill": "吊球后接随机放网或挑深，记录 10 次中第三拍仍能主动的次数。"
+      }
+    ],
+    "rallies": [
+      {
+        "rally_id": "r1",
+        "source_start_frame": 60,
+        "source_end_frame": 210,
+        "fps": 30,
+        "source_start_ms": 2000,
+        "duration_ms": 5000
+      }
+    ],
+    "evidence": [
+      {
+        "id": "w1",
+        "rally_id": "r1",
+        "eligibility": "experimental",
+        "events": [
+          {
+            "frame": 30,
+            "time_ms": 1000,
+            "side": "near",
+            "stroke": "吊球",
+            "source": "confirmed",
+            "level": "主动"
+          },
+          {
+            "frame": 48,
+            "time_ms": 1600,
+            "side": "far",
+            "stroke": "网前小球",
+            "source": "candidate",
+            "level": "半被动"
+          },
+          {
+            "frame": 72,
+            "time_ms": 2400,
+            "side": "near",
+            "stroke": null,
+            "source": "unknown",
+            "level": "被动"
+          }
+        ]
+      }
+    ]
+  },
+  "question": {
+    "side": "near",
+    "query": "吊球后为什么转为被动？"
+  },
+  "answer": {
+    "answer": "先看对手回球时的启动，再看近端第三拍的触球高度。本例可对照 1 组三拍，无法据此推断得失分。",
+    "evidence_ids": [
+      "w1"
+    ],
+    "sample_size": 1,
+    "mode": "mock"
+  },
+  "review_action": {
+    "revision": 1,
+    "rally_id": "r1",
+    "frame": 48,
+    "op": "confirm",
+    "side": "far",
+    "stroke": "网前小球",
+    "pressure": "远端主动"
+  },
+  "conflict": {
+    "error": {
+      "code": "REVISION_CONFLICT",
+      "message": "其他人刚刚更新了复核记录，请刷新后重试。",
+      "retryable": false,
+      "request_id": "req_demo"
+    }
+  }
+}

@@ -247,6 +247,10 @@ def _review_montage(
         frame = _read_frame(capture, frame_id)
         if frame is None:
             continue
+        if frame_id == candidate:
+            from .racket import draw_head
+
+            draw_head(frame, event)
         group = (
             str(event.get("video_stem", "")),
             str(event.get("rally_id", "")),

@@ -63,17 +63,21 @@ def shuttle_backend_overrides(root: Path, backend: str) -> dict[str, Any]:
         raise ValueError(f"Unsupported shuttle backend: {backend!r}")
     weights = Path(root).resolve().parent / "weights/wfbarnet/model_best.pt"
     return {"tactical_analysis": {"extended_review": True}, "shuttle_tracking": {
-        "model": "wfbarnet", "wfbarnet_weights": str(weights),
+        "model": "wfbarnet", "wfbarnet_weights": weights.as_posix(),
         "wfbarnet_threshold": 0.35, "tracknet_device": "cuda",
     }}
 
 
 def stroke_classification_overrides(root: Path) -> dict[str, Any]:
+    base = root.resolve().parent
+    preferred = base / "weights/wfbarnet/bst/bst_CG_AP_JnB_bone_merged_10.pt"
+    bundled = base / "weights/bst/bst_AP_JnB_bone_train_partial_0p25_merged_2.pt"
+    use_ap = not preferred.is_file() and bundled.is_file()
     return {"biomechanics_analysis": {
         "classification_backend": "bst",
         "bst_repository": "",
-        "bst_weights": str(root.resolve().parent / "weights/wfbarnet/bst/bst_CG_AP_JnB_bone_merged_10.pt"),
-        "bst_model_name": "BST_CG_AP",
+        "bst_weights": str(bundled if use_ap else preferred),
+        "bst_model_name": "BST_AP" if use_ap else "BST_CG_AP",
         "bst_pose_style": "JnB_bone",
         "bst_seq_len": 30,
         "bst_num_classes": 25,
@@ -109,6 +113,12 @@ def submit_web_analysis(
     }}
     overrides.update(shuttle_backend_overrides(request.root, request.shuttle_backend))
     overrides.update(stroke_classification_overrides(request.root))
+    if request.view_kind == "low":
+        fallback = request.root.resolve().parent / "weights/bst/bst_0_JnB_bone_merged_2.pt"
+        if fallback.is_file() and os.environ.get("BBA_BST_FALLBACK") != "off":
+            overrides["biomechanics_analysis"]["bst_fallback_weights"] = str(fallback)
+        if os.environ.get("BBA_POSE_MODE") == "performance":
+            overrides["player_tracking"] = {"rtmpose_mode": "performance"}
     if request.manual_reference_points is not None:
         if len(request.manual_reference_points) != 8:
             raise ValueError("manual court reference must contain four normalized x,y pairs")

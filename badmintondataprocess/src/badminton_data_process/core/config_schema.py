@@ -230,6 +230,7 @@ class BiomechanicsAnalysisConfig:
     angle_smoothing_window: int = 5
     bst_repository: str = "../third_party/BST-Badminton-Stroke-type-Transformer"
     bst_weights: str = ""
+    bst_fallback_weights: str = ""
     bst_device: str = "auto"
     bst_min_confidence: float = 0.45
     bst_model_name: str = "BST_AP"
@@ -593,7 +594,7 @@ def _validate(cfg: PipelineConfig, errors: list[str]) -> None:
         "biomechanics_analysis.bst_min_confidence",
         biomechanics.bst_min_confidence,
     )
-    if biomechanics.bst_model_name not in {"BST", "BST_CG", "BST_AP", "BST_CG_AP"}:
+    if biomechanics.bst_model_name not in {"BST_0", "BST", "BST_CG", "BST_AP", "BST_CG_AP"}:
         errors.append(
             "biomechanics_analysis.bst_model_name: unsupported BST architecture"
         )

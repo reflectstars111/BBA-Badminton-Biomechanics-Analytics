@@ -47,7 +47,7 @@ bdp = "badminton_data_process.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"badminton_data_process.webui" = ["trajectory_viewer.html"]
+"badminton_data_process.webui" = ["trajectory_viewer.html", "next_shot.html", "paired_views.js"]
 "badminton_data_process._vendor.wfbarnet" = ["LICENSE", "NOTICE", "court/courtkeynet_model/LICENSE"]
 
 [tool.pytest.ini_options]

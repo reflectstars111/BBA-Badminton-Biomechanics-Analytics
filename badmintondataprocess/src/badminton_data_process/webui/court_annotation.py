@@ -117,6 +117,8 @@ def _web_court_overlay(frame: np.ndarray, corners: np.ndarray) -> np.ndarray:
 
 
 def _reviewed_court_preview(video_path: str | Path, capture: cv2.VideoCapture, view_kind: str):
+    if not Path(video_path).is_file():
+        return None
     with open(video_path, "rb") as source:
         reviewed = _REVIEWED_COURTS.get(file_digest(source, "sha256").hexdigest())
     if reviewed is None:
@@ -234,7 +236,7 @@ def accept_auto_annotation(
         format_reference_points(auto_points),
         view_kind,
     )
-    return preview, normalized, "已确认球场。" + message.removeprefix("手动标定已锁定：")
+    return preview, normalized, "已接受自动标定并确认球场。" + message.removeprefix("手动标定已锁定：")
 
 
 def _model_line_axis_and_coordinate(name: str) -> tuple[str, float]:

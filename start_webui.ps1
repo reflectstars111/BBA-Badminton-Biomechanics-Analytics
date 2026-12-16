@@ -2,6 +2,7 @@
 param(
     [string]$HostAddress = "127.0.0.1",
     [int]$Port = 7860,
+    [string]$CoachReport = "",
     [switch]$Share,
     [switch]$NoBrowser
 )
@@ -56,12 +57,20 @@ if ($Share) {
 if ($NoBrowser) {
     $arguments += "--no-browser"
 }
+if ($CoachReport) {
+    $arguments += @("--coach-report", (Resolve-Path -LiteralPath $CoachReport).Path)
+}
 
 Write-Host "Starting BBA WebUI at http://$HostAddress`:$Port" -ForegroundColor Green
 Push-Location $pipelineRoot
+$previousPythonPath = $env:PYTHONPATH
 try {
+    # Use this checkout even if the shared environment points to another worktree.
+    $sourceRoot = Join-Path $pipelineRoot "src"
+    $env:PYTHONPATH = (@($sourceRoot, $previousPythonPath) | Where-Object { $_ }) -join [IO.Path]::PathSeparator
     & $pythonPath @arguments
 }
 finally {
+    $env:PYTHONPATH = $previousPythonPath
     Pop-Location
 }

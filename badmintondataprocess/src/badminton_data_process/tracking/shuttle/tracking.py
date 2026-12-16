@@ -258,9 +258,10 @@ def process_video_tracknet(
     device: str = 'auto',
     vis_threshold: float = 0.15,
     progress_callback: Callable[[int, int], None] | None = None,
+    low_angle: bool = False,
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
     """Track the shuttle using a TrackNet multi-frame detector."""
-    from badminton_data_process.tracking.shuttle.tracknet import TrackNetDetector
+    from badminton_data_process.tracking.shuttle.tracknet import HEIGHT, WIDTH, TrackNetDetector
 
     require_opencv()
     detector = TrackNetDetector(tracknet_weights, device=device, vis_threshold=vis_threshold)
@@ -288,7 +289,9 @@ def process_video_tracknet(
         ok, frame = capture.read()
         if not ok:
             break
-        frames.append(frame)
+        # Keep low-angle inference in model resolution. Decode full size again
+        # for the debug video rather than retaining a full HD rally in RAM.
+        frames.append(cv2.resize(frame, (WIDTH, HEIGHT)) if low_angle else frame)
     capture.release()
 
     frame_count = len(frames)
@@ -302,6 +305,9 @@ def process_video_tracknet(
         frames,
         {
             'search_mask': search_mask,
+            'low_angle': low_angle,
+            'source_size': (width, height),
+            'fps': fps,
             'progress_callback': report_detection_progress,
         },
     )
@@ -323,6 +329,9 @@ def process_video_tracknet(
     prev_velocity: tuple[float, float] | None = None
     missing_count = 0
 
+    if low_angle:
+        frames.clear()
+        capture = cv2.VideoCapture(str(video_path))
     for frame_id, detection in enumerate(detections):
         point: tuple[float, float] | None = None
         confidence = 0.0
@@ -377,13 +386,23 @@ def process_video_tracknet(
                 'visibility': visibility,
             }
         )
-        frame = frames[frame_id] if frame_id < len(frames) else frames[-1]
+        if low_angle:
+            rows[-1]["observation_source"] = "interpolated" if interpolated else detection["observation_source"]
+            ok, frame = capture.read()
+            if not ok:
+                writer.release()
+                capture.release()
+                raise RuntimeError(f"Cannot decode shuttle preview at frame {frame_id}")
+        else:
+            frame = frames[frame_id]
         writer.write(draw_debug(frame, corners, point, confidence, interpolated))
         if progress_callback is not None and (
             frame_id + 1 == frame_count or (frame_id + 1) % 10 == 0
         ):
             progress_callback(frame_count + frame_id + 1, total_work_units)
 
+    if low_angle:
+        capture.release()
     writer.release()
     return rows, {
         'video_path': str(video_path),
@@ -417,6 +436,7 @@ def process_video(
     wfbarnet_weights: str = '',
     wfbarnet_threshold: float = 0.35,
     progress_callback: Callable[[int, int], None] | None = None,
+    low_angle: bool = False,
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
     if model == 'wfbarnet':
         from .wfbarnet import process_video_wfbarnet
@@ -436,6 +456,7 @@ def process_video(
             device=tracknet_device,
             vis_threshold=tracknet_vis_threshold,
             progress_callback=progress_callback,
+            low_angle=low_angle,
         )
     require_opencv()
     capture = cv2.VideoCapture(str(video_path))
@@ -624,6 +645,7 @@ def track_shuttle(
     wfbarnet_weights: str = '',
     wfbarnet_threshold: float = 0.35,
     progress_callback: Callable[[int, int], None] | None = None,
+    low_angle: bool = False,
 ) -> int:
     videos = iter_video_paths(input_path)
     frame_counts: list[int] = []
@@ -665,6 +687,7 @@ def track_shuttle(
             wfbarnet_weights=wfbarnet_weights,
             wfbarnet_threshold=wfbarnet_threshold,
             progress_callback=report_video_progress,
+            low_angle=low_angle,
         )
         all_rows.extend(rows)
         summaries.append(summary)
@@ -676,7 +699,8 @@ def track_shuttle(
         if progress_callback is not None:
             progress_callback(completed_work_units, total_work_units)
 
-    write_csv_rows(output_csv, TRACK_FIELDNAMES, all_rows)
+    extra = ["observation_source"] if low_angle and model == "tracknet" else []
+    write_csv_rows(output_csv, TRACK_FIELDNAMES + extra, all_rows)
     write_csv_rows(summary_csv, SUMMARY_FIELDNAMES, summaries)
     success_count = sum(row['status'] == 'success' for row in summaries)
     print(f'Videos processed: {len(summaries)}')

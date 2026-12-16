@@ -14,6 +14,8 @@ from badminton_data_process.analysis.biomechanics.review import export_action_ev
 from badminton_data_process.analysis.biomechanics.bst import STROKE_GROUP_LABELS
 from badminton_data_process.core.run import make_run_id
 from badminton_data_process.core.schemas import STAGE_ORDER
+from badminton_data_process.tactics.agent import review
+from badminton_data_process.webui.tactical_review import render_review
 from badminton_data_process.webui.adapter import (
     WebAnalysisRequest,
     read_run_state,
@@ -30,6 +32,7 @@ from badminton_data_process.webui.court_annotation import (
 )
 from badminton_data_process.webui.styles import INITIAL_WEBUI_CSS
 from badminton_data_process.webui.stroke_fallback import LABELS, SERVES, predict_missing, save_feedback
+from badminton_data_process.webui.stroke_review import contact_preview, feedback_choices, review_candidates
 from badminton_data_process.webui.trajectory_viewer import build_trajectory_viewer, viewer_data
 
 INPUT_LABELS = {
@@ -247,7 +250,8 @@ def stroke_overview_rows(report: dict[str, Any], shots: list[dict]) -> list[list
     events = report.get("biomechanics", {}).get("events", [])
     matched = {(shot["stem"], shot["rally"], shot["event_id"]) for shot in shots if shot["event_id"]}
     rows = [
-        [shot["rally"], _number(shot["first_frame"] / shot["fps"], 2), shot["player"],
+        [shot["rally"], _number(shot["first_frame"] / shot["fps"] if shot.get("fps")
+                                else shot.get("seconds"), 2), shot["player"],
          shot["label"], _number(shot["confidence"], 3), shot["source"] or "—"]
         for shot in shots
     ]
@@ -507,7 +511,10 @@ def progress_html(
     if is_qwen:
         current_stage_label = "Qwen 三维球路补判"
         progress["percent"] = min(99, progress["percent"])
-    if running and live_total > 0:
+    if running and live.get("stage") == "tactical_review":
+        current_stage_label = "AI 技战术复盘"
+        progress["percent"] = min(99, progress["percent"])
+    elif running and live_total > 0:
         unit = "拍" if is_qwen else "帧"
         current_stage_label += (
             f" · {live_completed} / {live_total} {unit}（{live_fraction * 100.0:.1f}%）"
@@ -581,7 +588,7 @@ def _chart_files(report: dict[str, Any]) -> list[str]:
     return charts + [str(path) for path in sorted(chart_dir.glob("*.png"))]
 
 
-def build_app():
+def build_app(*, coach_report=None):
     """Build the Gradio shell around the shared full-analysis Adapter."""
 
     global gr  # Gradio resolves event type hints from the module namespace.
@@ -590,26 +597,23 @@ def build_app():
     except ImportError as exc:  # pragma: no cover - optional UI dependency
         raise RuntimeError("WebUI requires the optional dependency: pip install '.[ui]'") from exc
 
-    def feedback_choices(shots):
-        return [
-            (f"回合 {shot['rally']} · 第 {shot['shot']} 拍 · 当前 {shot['label']}", shot["key"])
-            for shot in shots
-        ]
-
     def apply_stroke_feedback(report, shot_key, corrected):
         if not report or not report.get("run_dir") or not shot_key or corrected not in LABELS:
             raise gr.Error("请选择需要纠正的拍次和球种。")
         data = viewer_data(report)
-        shot = next((shot for shot in data["shots"] if shot["key"] == shot_key), None)
+        candidates = review_candidates(report, data["shots"])
+        shot = next((shot for shot in candidates if shot["key"] == shot_key), None)
         if not shot:
             raise gr.Error("找不到这拍。")
         if corrected in SERVES and not shot["can_serve"]:
             raise gr.Error("只有回合第一拍可以是发球。")
         save_feedback(Path(report["run_dir"]), shot, corrected)
         data = viewer_data(report)
-        return (build_trajectory_viewer(report, data), stroke_overview_rows(report, data["shots"]),
-                gr.update(choices=feedback_choices(data["shots"]), value=shot_key),
-                "已保存人工纠正。")
+        candidates = review_candidates(report, data["shots"])
+        result = review(report, candidates)
+        return (build_trajectory_viewer(report, data), stroke_overview_rows(report, candidates),
+                gr.update(choices=feedback_choices(candidates, result), value=shot_key),
+                "已保存人工纠正。", render_review(result))
 
     def run(
         video_path: str | None,
@@ -622,7 +626,7 @@ def build_app():
     ) -> tuple[Any, ...]:
         empty = (None, "", [], [], [], [], [], "", [], [], {}, "",
                  "", "", gr.update(value=[], visible=False), gr.update(visible=False),
-                 gr.update(choices=[], value=None), gr.update(value=None), "")
+                 gr.update(choices=[], value=None), gr.update(value=None), "", "")
         if not video_path:
             missing_state: dict[str, Any] = {"stages": []}
             return (
@@ -686,8 +690,16 @@ def build_app():
                     progress_callback=update_live_progress,
                 )
                 _, _, report = value
-                warning = predict_missing(Path(report["run_dir"]), viewer_data(report)["shots"], update_live_progress) if report.get("shuttle_3d", {}).get("shots") else ""
-                run_context["result"].update(value=value, qwen_warning=warning)
+                data = viewer_data(report)
+                warning = ""
+                if data["shots"]:
+                    warning = predict_missing(Path(report["run_dir"]), data["shots"], update_live_progress)
+                    data = viewer_data(report)
+                update_live_progress("tactical_review", 0, 1)
+                candidates = review_candidates(report, data["shots"])
+                tactics = review(report, candidates)
+                run_context["result"].update(value=value, qwen_warning=warning, tactics=tactics,
+                                             viewer=data, candidates=candidates)
             except Exception as exc:  # noqa: BLE001 - surface pipeline failure in UI
                 run_context["result"]["error"] = exc
 
@@ -728,7 +740,8 @@ def build_app():
                     live_progress=live_snapshot,
                 ),
                 stage_status_markdown(state, running=True)
-                + ("\n\nQwen 正在补判球种。" if live_snapshot.get("stage") == "qwen_stroke_types" else ""),
+                + ("\n\nQwen 正在补判球种。" if live_snapshot.get("stage") == "qwen_stroke_types" else "")
+                + ("\n\n正在复盘双方球路与战术。" if live_snapshot.get("stage") == "tactical_review" else ""),
                 *(gr.skip() for _ in outputs[2:]),
             )
 
@@ -763,9 +776,9 @@ def build_app():
             )
             reconstruction = f"### 羽毛球三维轨迹\n\n{detail}"
         action_rows = action_event_table(report)
-        data = viewer_data(report)
-        rows = stroke_overview_rows(report, data["shots"])
-        choices = feedback_choices(data["shots"])
+        data = result["viewer"]
+        rows = stroke_overview_rows(report, result["candidates"])
+        choices = feedback_choices(result["candidates"], result["tactics"])
         stroke_notice = result.get("qwen_warning") or (
             "" if rows else "### 击球类型（实验）\n\n本次未找到可分类的击球候选。"
         )
@@ -779,7 +792,7 @@ def build_app():
             reconstruction, build_trajectory_viewer(report, data), stroke_notice,
             gr.update(value=rows, visible=bool(rows)), gr.update(visible=bool(choices)),
             gr.update(choices=choices, value=choices[0][1] if choices else None),
-            gr.update(value=None), "",
+            gr.update(value=None), "", render_review(result["tactics"]),
             None, gr.update(active=False),
         )
 
@@ -816,6 +829,8 @@ def build_app():
             "<h2>建立分析任务</h2><p>上传一段比赛视频，并选择与素材相符的处理模式。</p></div></header>",
             elem_classes=["page-upload-heading"],
         )
+        if coach_report:
+            gr.HTML('<p><a href="#report">已配置本地录像，跳到教练工作台 ↓</a></p>')
         with gr.Group(elem_classes=["workspace-panel", "upload-panel"]):
             uploaded_video = gr.File(
                 label="上传比赛视频",
@@ -825,6 +840,11 @@ def build_app():
                 elem_classes=["video-upload"],
             )
             video = gr.Video(label="视频预览", interactive=False, elem_classes=["video-upload-preview"])
+            with gr.Accordion("试拍自检", open=False):
+                from .coach_media import capture_check
+                check_capture = gr.Button("检查帧率、曝光与清晰度")
+                capture_advice = gr.Markdown()
+                uploaded_video.change(lambda: "", [], capture_advice, api_name=False)
             gr.HTML("<div class='panel-divider'><span>任务参数</span></div>")
             with gr.Row(elem_classes=["config-row"]):
                 input_kind = gr.Radio(
@@ -841,7 +861,9 @@ def build_app():
                 )
             shuttle_backend = gr.Dropdown(
                 choices=[("原有追踪方案", "default"), ("WFBARNet 追踪（实验）", "wfbarnet")],
-                value="wfbarnet", label="羽毛球追踪方案",
+                value="wfbarnet" if (Path(__file__).resolve().parents[4] /
+                                     "weights/wfbarnet/model_best.pt").is_file() else "default",
+                label="羽毛球追踪方案",
                 info="已迁入 BBA 的多候选追踪与扩展复盘；实验指标不代表真实球速测量。",
             )
             gr.HTML(
@@ -853,6 +875,7 @@ def build_app():
         clicked_model_points = gr.State(value=[])
         auto_reference_points = gr.State(value=None)
         manual_reference_points = gr.State(value=None)
+        check_capture.click(capture_check, [uploaded_video, manual_reference_points], capture_advice, api_name=False)
         with gr.Accordion("三维重建标定与离拍测速", open=False):
             speed_enabled = gr.Checkbox(value=True, label="估计每拍离拍初速（实验）")
             net_points_text = gr.Textbox(label="网柱顶部坐标（可选，左 x,y; 右 x,y，归一化）", value="")
@@ -997,7 +1020,7 @@ def build_app():
             "<h2>比赛分析结果</h2><p>视频、球员指标、逐回合数据和原始文件集中在这里。</p></div></header>",
             elem_classes=["page-report-heading"],
         )
-        with gr.Tabs(elem_classes=["results-tabs", "page-report-tabs"]):
+        with gr.Tabs(selected="coach" if coach_report else None, elem_classes=["results-tabs", "page-report-tabs"]):
             with gr.Tab("视频与核心指标"):
                 output_video = gr.Video(label="骨骼与轨迹分析视频", elem_classes=["results-video"])
                 reconstruction_summary = gr.Markdown()
@@ -1013,6 +1036,7 @@ def build_app():
                     elem_classes=["report-table"],
                 )
                 with gr.Group(visible=False) as correction_group:
+                    contact_frames = gr.Image(label="击球前 · 候选帧 · 击球后", interactive=False)
                     with gr.Row():
                         correction_shot = gr.Dropdown(label="纠错拍次")
                         correction_type = gr.Dropdown([(label, code) for code, label in LABELS.items()],
@@ -1028,6 +1052,12 @@ def build_app():
                     label="球员全场指标",
                     elem_classes=["report-table"],
                 )
+            report_state = gr.State(value={})
+            with gr.Tab("AI 技战术复盘"):
+                tactical_review = gr.Markdown("完成分析后自动生成双方移动、球种分布和训练建议。")
+            with gr.Tab("教练工作台", id="coach"):
+                from .coach_panel import install
+                install(gr, report_state, coach_report)
             with gr.Tab("逐回合数据"):
                 rally_players = gr.Dataframe(
                     headers=RALLY_PLAYER_COLUMNS,
@@ -1077,7 +1107,6 @@ def build_app():
                     review_button = gr.Button("生成动作人工复核包", variant="secondary")
                     review_status = gr.Markdown("分析完成后可生成。")
                     review_download = gr.File(label="下载复核包 ZIP")
-        report_state = gr.State(value={})
         active_run = gr.State(value=None)
         progress_timer = gr.Timer(value=2.0, active=False)
         outputs = [
@@ -1085,7 +1114,8 @@ def build_app():
             rally_players, rally_shuttle, action_events_table, swing_phases_table,
             quality, downloads, gallery, report_state,
             reconstruction_summary, reconstruction_plot, stroke_notice, stroke_overview,
-            correction_group, correction_shot, correction_type, correction_status, active_run, progress_timer,
+            correction_group, correction_shot, correction_type, correction_status, tactical_review,
+            active_run, progress_timer,
         ]
         progress_timer.tick(
             refresh_progress,
@@ -1095,10 +1125,11 @@ def build_app():
             show_progress="hidden",
             show_progress_on=[progress_bar],
         )
+        correction_shot.change(contact_preview, [report_state, correction_shot], contact_frames, api_name=False)
         correction_button.click(
             apply_stroke_feedback,
             [report_state, correction_shot, correction_type],
-            [reconstruction_plot, stroke_overview, correction_shot, correction_status],
+            [reconstruction_plot, stroke_overview, correction_shot, correction_status, tactical_review],
             api_name=False,
         )
 
@@ -1354,13 +1385,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--port", type=int, default=7860)
     parser.add_argument("--share", action="store_true")
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--coach-report", type=Path, help="打开已有 webui_report.json，或用 manifest.json 盲标")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     root = discover_project_root()
-    build_app().queue(default_concurrency_limit=1).launch(
+    if args.coach_report and (args.share or args.host not in {"localhost", "127.0.0.1", "::1"}
+                              or not args.coach_report.is_file()):
+        raise ValueError("载入已有报告需使用本机地址、关闭分享并提供有效文件。")
+    build_app(coach_report=args.coach_report).queue(default_concurrency_limit=1).launch(
         server_name=args.host, server_port=args.port, share=args.share,
         inbrowser=not args.no_browser, allowed_paths=[str(root / "runs")],
     )

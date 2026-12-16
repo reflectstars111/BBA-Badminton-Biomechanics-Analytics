@@ -45,8 +45,8 @@ def build_parser() -> argparse.ArgumentParser:
             "Commands: metadata validate/register-local, download, preprocess, rally segment, "
             "main-view analyze/export, review main-view, calibrate, track players, "
             "track shuttle, smooth, visualize, tactics analyze, compare trackers, "
-            "render demo, biomechanics review/evaluate, analyze, pipeline run/batch, "
-            "speed estimate, webui, verify"
+            "render demo, biomechanics review/evaluate/train-low-angle, analyze, pipeline run/batch, "
+            "speed estimate, stereo triangulate, report tactics, webui, verify"
         ),
     )
     return parser
@@ -54,6 +54,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:2] == ["stereo", "triangulate"]:
+        from badminton_data_process.analysis.stereo import main as stereo_main
+        return stereo_main(argv[2:])
+    if argv[:2] == ["report", "tactics"]:
+        from badminton_data_process.webui.tactical_review import main as tactics_report_main
+        return tactics_report_main(argv[2:])
     if argv[:2] == ["report", "ai"]:
         from badminton_data_process.analysis.report_api import main as report_api_main
         return report_api_main(argv[2:])
@@ -99,6 +105,9 @@ def main(argv: list[str] | None = None) -> int:
         return render_demo_main(argv[2:])
     if argv[:2] == ["compare", "trackers"]:
         return compare_trackers_main(argv[2:])
+    if argv[:2] == ["biomechanics", "train-low-angle"]:
+        from badminton_data_process.analysis.biomechanics.stroke_training import main as train_strokes
+        return train_strokes(argv[2:])
     if argv[:2] == ["biomechanics", "review"]:
         return biomechanics_review_main(argv[2:])
     if argv[:2] == ["biomechanics", "evaluate"]:

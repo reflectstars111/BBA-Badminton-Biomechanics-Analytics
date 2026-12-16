@@ -509,6 +509,7 @@ def run_pipeline(
                     far_max_missing_frames=player_cfg.far_max_missing_frames,
                     role_half_tolerance=player_cfg.role_half_tolerance,
                     court_mask_margin_ratio=player_cfg.court_mask_margin_ratio,
+                    low_angle=cfg.court_calibration.detector == "hough_low_angle",
                     player_roles=tuple(player_cfg.roles),
                     pose_config=PoseRuntimeConfig(
                         model_name=player_cfg.pose_model,
@@ -582,6 +583,7 @@ def run_pipeline(
                     tracknet_weights=str(_artifact_path(shuttle_cfg.tracknet_weights, project_root)),
                     tracknet_device=shuttle_cfg.tracknet_device,
                     tracknet_vis_threshold=shuttle_cfg.tracknet_vis_threshold,
+                    low_angle=cfg.court_calibration.detector == "hough_low_angle",
                     progress_callback=(
                         (lambda current, total: progress_callback(
                             StageName.SHUTTLE_TRACKING.value, current, total
@@ -814,6 +816,7 @@ def run_pipeline(
                 min_candidate_score=biomechanics_cfg.min_candidate_score,
                 event_pre_frames=biomechanics_cfg.event_pre_frames,
                 event_post_frames=biomechanics_cfg.event_post_frames,
+                low_angle=cfg.court_calibration.detector == "hough_low_angle",
             )
             analyze_swing_phases_csv(
                 player_smoothed_csv,
@@ -844,6 +847,8 @@ def run_pipeline(
                     weights=_artifact_path(
                         biomechanics_cfg.bst_weights, project_root
                     ),
+                    fallback_weights=_artifact_path(biomechanics_cfg.bst_fallback_weights, project_root)
+                    if biomechanics_cfg.bst_fallback_weights else None,
                     device=biomechanics_cfg.bst_device,
                     model_name=biomechanics_cfg.bst_model_name,
                     pose_style=biomechanics_cfg.bst_pose_style,

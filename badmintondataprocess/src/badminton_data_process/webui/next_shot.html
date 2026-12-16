@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BBA · 下一拍</title><style>
+*{box-sizing:border-box} [hidden]{display:none!important}
+:root{--ink:#122e2d;--deep:#0b3030;--jade:#056553;--quiet:#55736c;--line:#d5e1db;--lime:#d2f688;--paper:#f2f5ef}
+body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.52 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+header{background:var(--deep);color:#f5fbf6}.wrap{max-width:1240px;padding:0 22px;margin:auto}
+header .wrap,.row,.actions,nav,.brand{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.row,header .wrap{justify-content:space-between}header .wrap{min-height:66px}
+.brand{font-weight:600;font-size:17px}.brand b{font:italic 900 25px Arial;letter-spacing:-1px;color:var(--lime)}.brand svg{width:31px}
+button,input,select{font:inherit;color:inherit;border:1px solid #bdcdc4;background:white;border-radius:9px;padding:8px 12px;max-width:100%}
+button,select,summary,input[type=range]{cursor:pointer}button{font-weight:600}button:hover,select:hover{border-color:var(--jade);background:#eef8de}
+:focus-visible{outline:3px solid #349ddd;outline-offset:1px}button:disabled{cursor:default;opacity:.45}
+nav{gap:5px}nav button{background:transparent;color:#bfd6d1;border:0;padding:9px 16px}nav .on,nav button:hover{background:#254a46;color:var(--lime)}#athlete{background:#173f3e;color:white;border-color:#4a6c65}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(21px,2.5vw,29px);letter-spacing:-.6px}h2{font-size:18px}h3{font-size:16px}small,footer,.soft{font-size:13px;color:var(--quiet)}footer{padding:15px 0 24px}
+.hero{margin:16px 0 12px}.pill{display:inline-flex;align-items:center;border-radius:8px;padding:4px 8px;background:#e2ede6;color:#17574a;font-size:13px}.primary,.on{background:var(--jade);color:white;border-color:var(--jade)}.primary:hover,.on:hover{background:#10514a;color:white}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+.tile,section{padding:15px 18px;border-radius:15px;background:white;border:1px solid var(--line);min-width:0}
+.tile{text-align:left;display:grid;grid-template-columns:1fr auto;align-items:center;padding:11px 15px;font-weight:500}
+.tile b{font-size:26px;font-weight:650;line-height:1.3}.tile small{grid-column:1/3}.tile.on{background:var(--jade);border-color:var(--jade)}.tile.on b{color:var(--lime)}.tile.on small{color:#e0f3ee}
+#ask input{min-width:0;flex:1}#ask{flex-wrap:nowrap;margin-top:9px}#ask button{flex-shrink:0}
+.cols{display:grid;grid-template-columns:minmax(0,1.62fr) minmax(330px,1fr);gap:14px;align-items:start}
+#left{padding:12px}.dark{background:var(--deep);color:white;border-radius:12px;padding:10px 12px}.dark small,.dark .soft{color:#c4dbd4}.dark button,.dark select{color:white;border-color:#466a65;background:#1c4946;padding:6px 10px;font-size:13px}.dark button:hover{background:#31615a}
+.dark button.start{background:var(--lime);color:var(--ink);border-color:transparent}video{background:#051614;display:block;width:100%;aspect-ratio:16/9;object-fit:contain;border-radius:7px;margin:8px auto}
+.bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.bar input[type=range]{min-width:80px;flex:1;padding:0;accent-color:var(--lime)}
+#chain{width:100%;display:block;max-height:115px}#chain g{cursor:pointer}#chain text{font-size:12px;fill:#45655e}
+#left h3{margin-top:12px}.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:8px 0}.steps button{padding:8px 9px;min-width:0;text-align:left;font-size:14px}.steps small,.list small{display:block}.steps .marked,.list .marked{background:#ebf5df;border-color:#77a54e}
+.strip{background:#edf4ef;padding:11px 13px;border-radius:10px;margin:10px 0}.warn{color:#9b5017;background:#fff1dc}
+.list{display:grid;gap:6px;max-height:335px;overflow:auto;margin:8px 0}.list button{text-align:left;padding:9px 11px;font-size:14px;width:100%;font-weight:600}.list .row{gap:5px}.list button small{font-weight:400}
+#filters{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}#filters>*{padding:7px;font-size:14px}
+.panelNote{font-size:14px;line-height:1.65}.panelNote b{color:var(--jade)}.gap{margin-top:12px}summary{color:var(--jade);font-weight:600}.evidence{font-size:14px}.evidence p{margin:4px 0}
+.duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#quizArea{padding:10px 14px 13px}.badge{padding:3px 9px;background:var(--lime);border-radius:7px;font-weight:bold;color:var(--deep)}.orange{background:#ffc685}#quizArea .bar{justify-content:center;margin-top:5px}.judges{display:flex;gap:8px}.judges button{min-width:98px}
+.diagnosis{background:#eff7e4;padding:13px;border-radius:10px}.diagnosis:nth-child(2){background:#fff2e2}.diagnosis p{margin-top:5px}
+#log .cols{grid-template-columns:1fr 1fr}form label{display:grid;gap:4px}form .duo{margin:10px 0}.logitem{padding:12px 0;border-bottom:1px solid var(--line)}.logitem button{font-size:13px;padding:5px 9px}#history{max-height:490px;overflow:auto}
+#notice{background:#ffedc2;color:#743e08;padding:10px;border-radius:7px;margin-top:10px}
+@media(max-width:960px){.wrap{padding:0 12px}header .wrap{gap:6px;padding-block:10px}nav button{padding:7px 10px}nav{gap:0}.cols,#log .cols{grid-template-columns:1fr}.tile{padding:11px 10px}.tile b{font-size:22px}.tile small{font-size:12px}.list{max-height:280px}}
+@media(max-width:680px){body{font-size:14px}.wrap{padding:0 9px}nav{order:3;width:100%}nav button{flex:1}.brand{font-size:15px;gap:6px}.brand b{font-size:20px}.brand svg{width:23px}#athlete{max-width:54%;font-size:14px}.hero{margin:10px 0}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:8px}.tile{border-radius:10px;padding:7px 9px;font-size:13px}.tile b{font-size:19px}.tile small{font-size:11px}
+section,#left,#quizArea{padding:9px}.bar input[type=range]{order:-1;flex-basis:100%}.bar{justify-content:center}.dark{padding:8px}
+.dark button,.dark select{font-size:12px;padding:6px 7px}.steps button{padding:7px 6px;font-size:12px}.steps small{font-size:11px}.duo{grid-template-columns:1fr;gap:6px}#quizArea video{max-height:23vh;margin:5px auto}.judges{width:100%}.judges button{flex:1;min-width:0;padding:9px 5px}.hero .pill{font-size:12px}.dark .row{gap:4px}h2{font-size:16px}#filters select{max-width:55%}form .duo{grid-template-columns:repeat(2,minmax(0,1fr))}form input{min-width:0;width:100%}#saveResult{flex:1}}
+</style></head>
+<body><header><div class="wrap"><div class="brand"><svg viewBox="0 0 36 26" fill="none" stroke="#d1f77c" stroke-width="1.6"><path d="M2 23L8 3H28L34 23Z M5 13H31 M18 3V23 M7 8H29 M4 18H32"/></svg><b>BBA</b> 下一拍</div>
+<nav><button id="goReview">攻防复盘</button><button id="goQuiz">预判练习</button><button id="goLog">训练记录</button><button id="goSync">双机位</button></nav>
+<select id="athlete" aria-label="比赛与选手"></select></div></header>
+<main class="wrap"><div id="notice" hidden role="alert"></div>
+<div id="review">
+<div class="hero row"><div><h1 id="vs"></h1><small id="scope"></small></div><button id="toQuiz" class="primary">开始预判练习　→</button></div>
+<div class="tiles" id="tiles"></div>
+<div class="cols">
+<section id="left"><div id="story">
+<div class="dark"><div class="row"><b id="clipTitle"></b><small id="clipTime"></small></div>
+<video muted playsinline preload="auto" id="film" aria-label="所选攻防片段"></video>
+<div class="bar"><button class="start" id="watch">▶ 回放三拍</button><select id="rate" aria-label="回放速度"><option value=".5">0.5 倍</option><option value="1">原速</option><option value=".25">0.25 倍</option></select><button id="back">−1 帧</button><input aria-label="片段时间" type="range" id="time"><button id="forward">+1 帧</button><button id="whole">整段</button></div></div>
+<div class="row gap"><h2>本方视角 · 连续处境</h2><small>点击节点定位　○ 待核</small></div>
+<svg id="chain" viewBox="0 0 660 104" role="group" aria-label="本方视角的连续处境"></svg>
+<div class="steps" id="steps"></div>
+<div class="evidence" id="facts"></div>
+<details class="gap" id="revise"><summary>复核触球处境</summary>
+<div class="actions gap"><select id="which" aria-label="复核拍次"><option value="0">本方起手</option><option value="1">对方接球</option><option value="2">本方第三拍</option></select><select id="label" aria-label="处境修订"><option value="">恢复原记录</option><option>主动</option><option>半主动</option><option>均势</option><option>半被动</option><option>被动</option><option value="?">待核</option></select><button class="primary" id="apply">修改并重算</button></div>
+<small>修订作用于本页同一录像同一帧的所有窗口，自动重算统计。工作台原记录保持不变。</small></details>
+</div><div id="noStory" hidden>此筛选下没有可回看的窗口。<button id="clear">显示全部</button></div></section>
+<section><h2>找出值得回看的三拍</h2>
+<form class="actions" id="ask"><input aria-label="向教练提问" id="questionText" maxlength="150" placeholder="如：吊球后为什么转为被动？"><button class="primary">问教练</button></form>
+<div id="reason" role="status" class="soft"></div>
+<div id="filters"><select id="topic" aria-label="复盘主题"></select><select id="end" aria-label="本方位置"><option value="">两端</option><option value="near">近端</option><option value="far">远端</option></select><select id="quality" aria-label="证据范围"><option value="">含待复核</option><option value="stable">排除复核提示</option></select></div>
+<select id="stroke" aria-label="选择起手球种"></select>
+<div id="insight" class="strip panelNote"></div><div class="row"><b id="matches"></b><button id="counter">对照另一种结果</button></div>
+<div class="list" id="clips"></div>
+<div id="prescription" class="panelNote"></div><button class="gap primary" id="toLog">带到下一次训练　→</button></section>
+</div></div>
+<div id="quiz" hidden><div class="hero row"><div><h1 id="question">哪一段里，本方第三拍更主动？</h1><small id="cue"></small></div>
+<div class="actions"><select id="pair" aria-label="选择对照题"></select><button id="another">下一组</button></div></div>
+<div id="noPair" hidden class="strip">当前没有合适的同端对照。可切换选手，或去攻防复盘逐拍回看。</div>
+<div id="challenge"><div class="dark" id="quizArea"><div class="duo"><div><div class="row"><b class="badge">A</b><small id="clock0"></small></div><video id="v0" muted playsinline preload="auto"></video></div>
+<div><div class="row"><b class="badge orange">B</b><small id="clock1"></small></div><video id="v1" muted playsinline preload="auto"></video></div></div>
+<div class="bar"><button id="playPair" class="start">▶ 重看前两拍</button><select id="speed" aria-label="预判回放速度"><option value=".5">0.5 倍</option><option value=".25">0.25 倍</option><option value="1">原速</option></select>
+<button id="prev">−1 帧</button><input type="range" aria-label="同步回看" id="scrub"><button id="step">+1 帧</button><button id="freeze">停在接球</button></div></div>
+<section class="gap"><div class="row"><div><h2 id="quizTitle">先观察对手接球的姿态，再做选择</h2><small id="why"></small></div>
+<div class="judges" id="judges"><button data-vote="A">A 更主动</button><button data-vote="B">B 更主动</button><button data-vote="?">待核</button></div></div>
+<div hidden id="reveal"><div class="duo gap" id="results"></div><p id="prompt" class="strip"></p>
+<div class="actions"><button id="seeA">逐拍复核 A</button><button id="seeB">逐拍复核 B</button><button id="retry">再试这组</button><button class="primary" id="trainPair">去训练</button></div></div>
+<p class="gap"><small id="score"></small></p></section></div></div>
+<div id="log" hidden>
+<div class="hero"><h1>下次上场练什么？</h1><small id="logPlayer"></small></div>
+<div class="cols"><section><div class="row"><h2>本场依据与训练目标</h2><select id="task" aria-label="训练主题"></select></div>
+<div id="plan" class="strip"></div><p id="baseline"></p><div class="actions gap"><button id="examples">回看依据</button><button id="snapshot">保存本场基线</button></div>
+<div class="gap"><small>比赛窗口和训练自记分开记录。下次打开同一选手的新报告，可导入记录，对照相同训练目标。换对手或机位后应重新核对可比性。</small></div></section>
+<section><h2>记录一次训练</h2>
+<form id="entry"><div class="duo"><label>日期<input type="date" id="day" required></label><label>场景<input id="opponent" maxlength="45" required placeholder="例如 校队 · 半场两点"></label></div>
+<div class="duo"><label>符合条件的次数<input id="total" type="number" min="1" max="9999" step="1" value="10" required></label><label>达成目标的次数<input id="success" type="number" min="0" max="9999" step="1" required></label></div>
+<div class="actions"><button class="primary" id="saveResult">保存训练结果</button><small id="saved" role="status"></small></div></form></section></div>
+<section class="gap"><div class="row"><h2>同一目标的历史记录</h2><div class="actions"><button id="download">导出训练记录</button><button id="upload">导入记录</button><input type="file" id="file" accept=".json" hidden></div></div>
+<div id="progress" class="gap"></div><div id="history" class="gap"></div>
+<small>本地存储不会跨设备自动同步。导出包含本选手的训练记录与比赛基线，不含录像。</small></section></div>
+<div id="sync" hidden>
+<div class="hero"><h1>双机位触球配对</h1><small>采集实验 · 选择同一段连续对打的两路恒定帧率视频。文件只在本地打开。这里的操作独立于比赛复盘。</small></div>
+<section class="dark"><div class="duo" id="cameras"></div></section>
+<div class="cols gap"><section><h2>① 校对两路时钟</h2>
+<p class="gap">两边暂停在同一次触球，添加同步点。在开头、中间和末尾分别取点，至少 3 组，跨度不少于 3 秒。请先核对两路帧率。</p>
+<div class="actions gap"><button id="anchor" class="primary">添加同步点</button><button id="pop">撤销最近点</button></div>
+<div id="fit" class="strip" role="status"></div><div id="anchors"></div></section>
+<section><h2>② 检查另一拍</h2>
+<p class="gap">在高机位里另选一拍，定位到低机位并逐帧核对。只映射同步点范围内的时刻。</p>
+<div class="actions gap"><button id="mapFrame">从高机位定位</button><select id="whoHigh" aria-label="高机位击球方"><option value="near">高机位近端</option><option value="far">高机位远端</option></select><select id="shotHigh" aria-label="高机位球种"></select></div>
+<label class="gap" style="display:block"><input type="checkbox" id="reverse"> 两路近远端相反</label>
+<div class="actions gap"><button class="primary" id="mark">记录当前配对</button><button id="discard">撤销配对</button><button id="syncFile">导出 JSON</button></div>
+<p id="syncHint" class="gap" role="status"></p><div id="pairsSaved"></div>
+<small>导出仅包含时间关系及待核样本。文件更换、刷新后清空，请及时导出。同步不代表完成空间标定。</small></section></div></div>
+<footer>实验复盘　·　主动和受压分别包含半主动和半被动。窗口可能重叠，处境变化不能代表得分。录像保留在本机。</footer></main>
+<script>
+const data=__DATA__, $=id=>document.getElementById(id);
+
+const txt=(id,v)=>$(id).textContent=v, fmt=s=>Math.floor(s/60)+':'+(s%60).toFixed(1).padStart(4,'0'),
+ side=r=>r.side==='near'?'近端':'远端',band=x=>['主动','半主动'].includes(x)?'A':['被动','半被动'].includes(x)?'P':x==='均势'?'N':'?',
+ byId=new Map(), film=$('film'), videos=[$('v0'),$('v1')];
+const el=(tag,text,css='')=>{const n=document.createElement(tag);n.textContent=text;n.className=css;return n};
+const warn=t=>{txt('notice',t);$('notice').hidden=!t};
+let state={edits:{},votes:{},records:[]}, savedOK=true;
+const storeKey='bba-next-shot-1';
+try{const raw=JSON.parse(localStorage.getItem(storeKey));if(raw&&raw.edits&&raw.votes&&Array.isArray(raw.records))state=raw}catch(e){savedOK=false}
+function persist(){
+ try{localStorage.setItem(storeKey,JSON.stringify(state));savedOK=true}catch(e){savedOK=false;warn('浏览器未保存进度，离开前请导出训练记录。')}
+}
+let p,active,topic='pressure',view,partRows=[],practice,duelRows=[],first=0,last=0,focus=0;
+let run=0;
+const key=(r,f)=>JSON.stringify([p.match,r.stem,r.rally,f]);
+const level=(r,i)=>state.edits[key(r,r.f[i])]??r.levels[i];
+const code=r=>r.f.map((_,i)=>band(level(r,i))).join('');
+const complete=r=>!code(r).includes('?');
+const types={
+ pressure:['施压后',s=>s.startsWith('AP')],lost:['施压后转受压',s=>s==='APP'],keep:['施压后仍主动',s=>s==='APA'],
+ even:['施压后回均势',s=>s==='APN'],create:['从相持或受压创造机会',s=>s[0]!=='A'&&s[1]==='P'],
+ escape:['受压转主动',s=>s[0]==='P'&&s[2]==='A'],defense:['受压起手',s=>s[0]==='P'],
+ setup:['相持或受压起手',s=>s[0]!=='A'],all:['全部三拍',()=>true],missing:['处境待核',()=>false]};
+const matches=(r,k)=>k==='all'||(k==='missing'?!complete(r):complete(r)&&types[k][1](code(r)));
+const filter=(rs,k)=>rs.filter(r=>matches(r,k)), count=(rs,k)=>filter(rs,k).length;
+function baseRows(){return p.rows.filter(r=>(!$('end').value||r.side===$('end').value)&&(!$('quality').value||!r.flags.length)&&(!$('stroke').value||r.shots[0]===$('stroke').value))}
+function taskFor(k){return ['escape','defense'].includes(k)?'escape':['create','setup'].includes(k)?'create':'keep'}
+const drills={
+ keep:['连续施压','pressure','从主动起手开始，陪练随机挡网或挑深。先看对手接球时的姿态，再决定是否上网。','本方主动且对方受压时，第三拍仍主动'],
+ create:['创造机会','setup','从均势或受压开始，交替调动前后场。陪练自由回球，观察对方能否从容选择线路。','本方均势或受压起手后，对手下一拍受压'],
+ escape:['守转攻','defense','陪练向两侧下压，本方随机挡网或挑深，回位后接下一拍。','本方受压起手后，第三拍转为主动']
+};
+const frac=(a,b)=>b?a+' / '+b+'（'+Math.round(100*a/b)+'%）':'暂无可判定样本';
+function showView(k){
+ view=k;stopAll();$('notice').hidden=savedOK;
+ for(let name of ['review','quiz','log','sync']){
+  $(name).hidden=k!==name;$('go'+name[0].toUpperCase()+name.slice(1)).classList.toggle('on',k===name)
+ }
+ if(k==='review')refresh();
+ if(k==='quiz')loadPairs();
+ if(k==='log')showLog();
+ $('athlete').hidden=k==='sync';if(k!=='sync')cams.forEach(c=>c.v.pause());
+ window.scrollTo(0,0)
+}
+function stopAll(){run++;film.pause();videos.forEach(v=>v.pause())}
+function changePlayer(){
+ p=data.people[+$('athlete').value];byId.clear();p.rows.forEach(r=>byId.set(r.id,r));
+ resetFilter();active=null;topic=count(p.rows,'pressure')?'pressure':'all';
+ $('task').value='keep';$('pair').replaceChildren();$('opponent').value='';$('saved').textContent='';
+ txt('vs',p.mapped?p.name+'  对阵  '+p.opp:'按场地角色复盘 · '+p.name);
+ showView(view||'review')
+}
+function setTopic(k){topic=k;active=null;refresh()}
+function refresh(){
+ stopAll();
+ const rs=baseRows(),valid=rs.filter(complete),taken=count(rs,'pressure');
+ txt('scope','连续三拍 '+rs.length+' 组　·　处境齐全 '+valid.length+' 组　·　待核 '+(rs.length-valid.length)+' 组'+(p.mapped?'　·　按选手归属':'　·　未确认换边，不跨端归人'));
+ $('topic').value=topic;$('tiles').replaceChildren();
+ for(let [k,label,sub] of [['pressure','对手受压','本方主动起手后'],['keep','仍主动','第三拍'],['even','回均势','第三拍'],['lost','转受压','第三拍']]){
+   const b=el('button',label,'tile'+(k===topic?' on':'')),n=count(rs,k);
+   b.append(el('b',n),el('small',sub+(k==='pressure'?' · 三拍可判':taken?' · 占 '+Math.round(n/taken*100)+'%':'')));
+   b.onclick=()=>setTopic(k);$('tiles').append(b)
+ }
+ partRows=filter(rs,topic).sort((a,b)=>a.flags.length-b.flags.length);
+ const difficult=partRows.filter(r=>r.flags.length).length;
+ const current=taskFor(topic),ref=drills[current][1],prev=count(rs,ref),good=count(rs,current);
+ const lines=[drills[current][3]+'　'+frac(good,prev)];
+ for(let s of ['near','far']){
+  const subset=rs.filter(r=>r.side===s);
+  if(subset.length)lines.push((s==='near'?'近端':'远端')+' '+count(subset,current)+'/'+count(subset,ref))
+ }
+ $('insight').replaceChildren(el('b',lines.shift()),el('p',lines.join('　')));
+ const replies=new Map();
+ for(const r of partRows)if(r.shots[1])replies.set(r.shots[1],(replies.get(r.shots[1])||0)+1);
+ const top=[...replies].sort((a,b)=>b[1]-a[1])[0],known=[...replies.values()].reduce((a,b)=>a+b,0);
+ if(top)$('insight').append(el('p','所选片段中，对手回球有 '+known+' / '+partRows.length+' 组有球种提示。'+top[0]+'出现 '+top[1]+' 组。'));
+ if(topic==='lost'&&partRows.length)$('insight').append(el('p','先看对手回球方向和本方启动，再用仍主动的片段交叉核对。'));
+ txt('matches',partRows.length+' 组 · '+difficult+' 组有复核提示');
+ const other=topic==='keep'?'lost':'keep';$('counter').hidden=!['keep','lost'].includes(topic)||!count(rs,other);
+ $('counter').onclick=()=>setTopic(other);
+ $('clips').replaceChildren();
+ for(const r of partRows){
+  const b=el('button','');b.dataset.row=r.id;
+  b.append(el('div',r.f.map((_,j)=>level(r,j)&&level(r,j)!=='?'?level(r,j):'待核').join(' → ')),
+   el('small',r.stem+' · '+side(r)+' · '+fmt(r.start+r.f[0]/r.fps)+'　'+r.flags.join(' / ')));
+  b.onclick=()=>selectRow(r);$('clips').append(b)
+ }
+ $('prescription').replaceChildren(el('b',prev?'下次训练 · '+drills[current][0]:'建议先补充同类样本'),el('p',prev?drills[current][2]:'本次筛选下缺少完整依据，可调整筛选或标记待核拍。'));
+ $('story').hidden=!partRows.length;$('noStory').hidden=!!partRows.length;
+ if(partRows.length)selectRow(partRows.includes(active)?active:partRows[0])
+}
+function locate(r){
+ resetFilter();topic='all';active=r;showView('review');
+ const b=document.querySelector('.list .marked');if(b)$('clips').scrollTop=b.offsetTop-$('clips').firstChild.offsetTop
+}
+function videoAt(v,r,frame){
+ const url=data.media[r.media];
+ if(v.getAttribute('src')!==url){v.src=url;v.load()}
+ const go=()=>{v.currentTime=(frame+.08)/r.fps};
+ v.onloadedmetadata=null;
+ if(v.readyState>=1)go();else v.onloadedmetadata=go
+}
+function selectRow(r){
+ stopAll();active=r;first=Math.max(0,r.f[0]-Math.round(.55*r.fps));last=r.f[2];
+ $('time').min=first;$('time').max=last;
+ txt('clipTitle',r.stem+'　'+side(r)+' · '+fmt(r.start+r.f[0]/r.fps));
+ document.querySelectorAll('#clips button').forEach(b=>b.classList.toggle('marked',b.dataset.row===r.id));
+ $('steps').replaceChildren();
+ r.f.forEach((f,i)=>{
+  const b=el('button','');const shot=r.shots[i]?(r.confirmed[i]?'':'疑似')+r.shots[i]:'球种待核';
+  b.append(el('small',(i===1?'对方':'本方')+' · '+f+' 帧'),el('div',(level(r,i)&&level(r,i)!=='?'?level(r,i):'待核')),el('small',shot));
+  b.onclick=()=>seek(f,i);$('steps').append(b)
+ });
+ seek(r.f[1],1)
+}
+function seek(frame,i){
+ stopAll();focus=i??active.f.reduce((idx,f,j)=>Math.abs(f-frame)<Math.abs(active.f[idx]-frame)?j:idx,0);
+ videoAt(film,active,frame);indicate(frame);chart();explain();
+}
+function indicate(f){txt('clipTime','片段第 '+f+' 帧');$('time').value=f;
+ $('back').disabled=f<=first;$('forward').disabled=f>=last;
+ [...$('steps').children].forEach((b,j)=>b.classList.toggle('marked',f===active.f[j]))}
+function explain(){
+ const r=active,i=focus,f=r.f[i],v=r.view[i],l=level(r,i);
+ $('which').value=i;$('label').value=state.edits[key(r,f)]||'';
+ const body=$('facts');body.replaceChildren();
+ const hint=r.manual[i]?'由前一拍人工标记换算':r.sources[i];
+ body.append(el('b',(i===1?'对方':'本方')+'第 '+f+' 帧 · '+(l&&l!=='?'?l:'待核')+'　'+(state.edits[key(r,f)]?'本页复核':hint)));
+ const d=i?(f-r.f[i-1])/r.fps:r.prior;
+ let info=d?'距上拍 '+d.toFixed(2)+' 秒':'无连续来球时长';
+ if(v.height!=null)info+='　球点相对肩高 '+v.height.toFixed(2)+' 倍躯干长　躯干倾斜 '+v.tilt.toFixed(0)+'°';
+ if(i&&r.travel[i-1]!=null)info+='　本方移动 '+r.travel[i-1].toFixed(2)+' 米';
+ body.append(el('p',info));
+ if(r.flags.length)body.append(el('small',r.flags.join('、')+'，建议先核对触球方、帧号及身体姿态。','pill warn'));
+ body.append(el('p',['起手时看是否到位，以及身体是否过度伸展。','对手触球时暂停，检查本方是否提前押了方向。','对比本方前后两拍，检查到位与接球条件。'][i],'soft'))
+}
+function chart(){
+ const svg=$('chain'),r=active;svg.replaceChildren();
+ function node(tag,props,label){
+  const n=document.createElementNS('http://www.w3.org/2000/svg',tag);
+  Object.entries(props).forEach(([k,v])=>n.setAttribute(k,v));if(label)n.textContent=label;svg.append(n);return n
+ }
+ for(const [i,t] of ['占优','均势','受压'].entries()){
+  const y=13+30*i;node('text',{x:4,y:y+4},t);node('line',{x1:48,x2:645,y1:y,y2:y,stroke:'#d8e5dd'})
+ }
+ let prev=null;
+ r.chain.forEach(([f,s,raw],i)=>{
+  const b=band(state.edits[key(r,f)]??raw);
+  const x=63+i*557/(r.chain.length-1),z=(s===r.side?1:-1)*(b==='A'?1:b==='P'?-1:0),y=43-30*z;
+  if(prev&&b!=='?')node('line',{x1:prev.x,y1:prev.y,x2:x,y2:y,stroke:'#316b61','stroke-width':2.5});
+  prev=b==='?'?null:{x,y};
+  const g=node('g',{tabindex:0,role:'button','aria-label':'跳到第 '+f+' 帧'});
+  if(r.f[focus]===f)g.append(node('circle',{cx:x,cy:y,r:12,fill:'#cced80'}));
+  g.append(node('circle',{cx:x,cy:y,r:6,fill:b==='?'?'white':z<0?'#db7833':'#0b695c',stroke:'#30564e'}));
+  g.append(node('text',{x,y:98,'text-anchor':'middle'},(s===r.side?'我':'对')+f));
+  g.onclick=()=>{const j=r.f.indexOf(f);
+    if(j>=0)seek(f,j);else{first=Math.min(first,f);last=Math.max(last,f);$('time').min=first;$('time').max=last;seek(f);$('facts').replaceChildren(el('p','上下文 · 第 '+f+' 帧　'+(s===r.side?'本方':'对方')+' '+((state.edits[key(r,f)]??raw)||'待核')))}
+  };g.onkeydown=e=>{if(e.key==='Enter')g.onclick()}
+ })
+}
+film.onpause=()=>txt('watch','▶ 回放三拍');
+function playReview(full){
+ if(!film.paused){film.pause();return}
+ const r=active,token=++run;
+ const from=full?r.chain[0][0]:r.f[0],to=full?r.chain.at(-1)[0]:r.f[2];
+ first=Math.max(0,from-Math.round(.55*r.fps));last=to;$('time').min=first;$('time').max=last;
+ videoAt(film,r,first);film.playbackRate=+$('rate').value;
+ film.play().then(()=>{
+  if(token!==run)return;txt('watch','暂停');
+  function tick(){if(token!==run||film.paused)return;const f=Math.floor(film.currentTime*r.fps+.01);
+   if(f>=last){seek(last);return}indicate(f);requestAnimationFrame(tick)}
+  requestAnimationFrame(tick)
+ }).catch(e=>{if(e.name!=='AbortError')warn('视频无法播放，请核对本地录像。')})
+}
+$('watch').onclick=()=>playReview(false);$('whole').onclick=()=>playReview(true);
+$('rate').onchange=()=>film.playbackRate=+$('rate').value;
+$('time').oninput=()=>seek(+$('time').value);$('back').onclick=()=>seek(+$('time').value-1);$('forward').onclick=()=>seek(+$('time').value+1);
+$('which').onchange=()=>seek(active.f[+$('which').value],+$('which').value);
+$('apply').onclick=()=>{
+ const r=active,i=+$('which').value,f=r.f[i],k=key(r,f),val=$('label').value;
+ if(val)state.edits[k]=val;else delete state.edits[k];persist();
+ if(!matches(r,topic))topic='all';refresh();seek(f,i);
+ if(savedOK)warn('已重新统计。修改落在本页，涉及这拍的对照转为复核题。')
+};
+function resetFilter(){
+ $('end').value=$('quality').value=$('stroke').value=$('questionText').value='';txt('reason','')
+}
+$('clear').onclick=()=>{resetFilter();setTopic('all')};
+$('topic').onchange=()=>{txt('reason','');setTopic($('topic').value)};
+$('end').onchange=$('quality').onchange=$('stroke').onchange=()=>{txt('reason','');refresh()};
+$('ask').onsubmit=e=>{
+ e.preventDefault();const q=$('questionText').value.trim();
+ if(data.people.some(person=>person.name!==p.name&&q.includes(person.name)))return txt('reason','请先在右上角选中要查询的选手。');
+ const shot=data.strokes.find(s=>q.includes(s));
+ if(shot==='发球')return txt('reason','三拍分析跳过发球，请选择其他起手球种。');
+ let k=Object.keys(data.topics).find(t=>data.topics[t].some(w=>q.includes(w)));
+ if(k==='pair'){showView('quiz');return}
+ if(!k&&/(被动|没接上|失去主动|丢掉|转受压)/.test(q))k='lost';
+ if(!k&&/(反击|摆脱)/.test(q))k='escape';
+ if(!k&&/(维持|仍主动)/.test(q))k='keep';
+ if(!k&&/(施压|攻防|主动权)/.test(q))k='overview';
+ if(!k&&(shot||q.includes('对手怎么回')))k='all';
+ if(!k)return txt('reason','可查“施压后受压”“连续施压”“创造机会”“守转攻”“下一拍”，也可以指定本方起手球种。');
+ $('stroke').value=shot||'';$('end').value=q.includes('近端')?'near':q.includes('远端')?'far':'';
+ const pick=k==='overview'?'pressure':k;
+ txt('reason','按本地记录查找 '+p.name+' · '+types[pick][0]+(shot?' · 本方'+shot+'起手':''));
+ setTopic(pick)
+};
+
+let picked,offset=0,lower=-1,upper=0,unlocked=false,playing=false,delay,showing=false;
+function altered(pair){return pair.ids.some(id=>{const r=byId.get(id);return r.f.some(f=>state.edits[key(r,f)])})}
+const needs=pair=>pair.caution||altered(pair);
+const slot=pair=>JSON.stringify([p.id,...pair.ids.map(id=>{const r=byId.get(id);return [r.stem,r.f,r.levels]})]);
+function loadPairs(){
+ const select=$('pair'),i=select.selectedIndex;select.replaceChildren();
+ p.pairs.forEach((pair,k)=>select.add(new Option('第 '+(k+1)+' 组 · '+(needs(pair)?'复核':'预判'),k)));
+ $('challenge').hidden=!p.pairs.length;$('noPair').hidden=!!p.pairs.length;
+ $('another').disabled=p.pairs.length<2;select.hidden=!p.pairs.length;
+ if(!p.pairs.length){txt('cue',p.name+' · 需要同一选手、同一侧和连续可判断的三拍。');return}
+ select.selectedIndex=Math.max(0,i);newPair()
+}
+function newPair(){
+ stopAll();unlocked=playing=showing=false;
+ practice=p.pairs[+$('pair').value];duelRows=practice.ids.map(id=>byId.get(id));
+ lower=Math.max(...duelRows.map(r=>-r.f[1]/r.fps),Math.min(...duelRows.map(r=>(r.f[0]-r.f[1])/r.fps))-.45);
+ upper=0;$('scrub').min=Math.ceil(lower*1000);$('scrub').max=0;
+ const first=duelRows[0];
+ txt('cue',p.name+' · '+side(first)+'为本方。两段停在对手触球时，请观察对手位置和本方准备。');
+ txt('quizTitle',needs(practice)?'复核题 · 先判断，再检查证据':'先作判断，再回看第三拍');
+ const c=practice.common.map(i=>'第'+(i+1)+'拍均提示'+first.shots[i]).join('，');
+ txt('why',(c||'按起手处境与节奏配对，球种提示不齐')+'。起手到对方接球的时长差 '+practice.gaps[0].toFixed(2)+' 秒。');
+ $('judges').hidden=false;$('reveal').hidden=true;seekBoth(0);showScore()
+}
+function showScore(){
+ const judged=p.pairs.filter(pair=>!needs(pair)),attempted=judged.filter(pair=>['A','B'].includes(state.votes[slot(pair)]));
+ const aligned=attempted.filter(pair=>code(byId.get(pair.ids[state.votes[slot(pair)]==='A'?0:1]))[2]==='A');
+ txt('score','与模型判断一致 '+aligned.length+' / '+attempted.length+' 组 · 本场预判题 '+judged.length+' 组。只记首次选择，待核、带复核提示及本页修订题不计分。')
+}
+const frameAt=(r,t)=>Math.max(0,Math.min(r.f[2],r.f[1]+Math.round(t*r.fps)));
+function markTime(t){
+ offset=t;$('scrub').value=Math.round(t*1000);
+ txt('playPair',playing?'暂停':unlocked?'▶ 重看三拍':'▶ 重看前两拍');
+ $('prev').disabled=t<=lower+.001;$('step').disabled=t>=upper-.001;
+ duelRows.forEach((r,i)=>txt('clock'+i,r.stem+' · '+frameAt(r,t)+' 帧'))
+}
+function seekBoth(t){
+ stopAll();playing=false;t=Math.max(lower,Math.min(upper,t));videos.forEach((v,i)=>videoAt(v,duelRows[i],frameAt(duelRows[i],t)));markTime(t);
+ if(unlocked&&!showing)reveal()
+}
+async function playBoth(from){
+ stopAll();playing=true;const token=run;
+ videos.forEach((v,i)=>{videoAt(v,duelRows[i],frameAt(duelRows[i],from));v.playbackRate=+$('speed').value});
+ markTime(from);
+ try{await Promise.all(videos.map(v=>v.play()))}catch(e){if(token===run)seekBoth(upper);return}
+ function tick(){
+  if(token!==run)return;
+  let left=false,t=lower;
+  videos.forEach((v,i)=>{
+   const r=duelRows[i],end=unlocked?r.f[2]:r.f[1],current=v.currentTime*r.fps;
+   t=Math.max(t,(Math.min(current,end)-r.f[1])/r.fps);
+   if(current>=end||v.ended){if(!v.paused){v.pause();videoAt(v,r,end)}}else if(!v.paused)left=true
+  });
+  if(!left){seekBoth(upper);return}
+  markTime(t);requestAnimationFrame(tick)
+ }
+ requestAnimationFrame(tick)
+}
+function reveal(){
+ showing=true;$('reveal').hidden=false;$('results').replaceChildren();
+ let labels=duelRows.map(r=>code(r)[2]);
+ const winner=duelRows.every(complete)&&code(duelRows[0])[0]===code(duelRows[1])[0]&&labels.includes('A')&&labels.includes('P')?(labels[0]==='A'?'A':'B'):'';
+ txt('quizTitle','你的选择 · '+(picked==='?'?'待核':picked)+'　/　'+(winner?'当前估计 '+winner+' 更主动':'修订后对照不成立'));
+ duelRows.forEach((r,i)=>{
+   const box=el('div','','diagnosis'),a=r.view[1],b=r.view[2];
+   box.append(el('b',(i?'B':'A')+'　'+r.f.map((_,j)=>(j===1?'对':'我')+' · '+(level(r,j)||'待核')).join(' → ')));
+   const s=['第二拍至第三拍 '+((r.f[2]-r.f[1])/r.fps).toFixed(2)+' 秒'];
+   if(a.tilt!=null)s.push('对手躯干倾斜 '+a.tilt.toFixed(0)+'°');
+   if(b.height!=null)s.push('本方第三拍相对肩高 '+b.height.toFixed(2)+' 倍躯干长');
+   box.append(el('p',s.join('　'),'panelNote'),el('small',r.flags.join(' · ')+ (altered(practice)?' 有本页修订':'')));
+   $('results').append(box)
+ });
+ txt('prompt','两段第二拍至第三拍的时长相差 '+practice.gaps[1].toFixed(2)+' 秒。拖回对方触球帧，比较对方伸展幅度和本方启动方向。两段来球及站位未必相同，不能据此断定原因。');
+ showScore()
+}
+document.querySelectorAll('[data-vote]').forEach(b=>b.onclick=()=>{
+ picked=b.dataset.vote;unlocked=true;$('judges').hidden=true;
+ if(!needs(practice)&&!state.votes[slot(practice)]){state.votes[slot(practice)]=picked;persist()}
+ upper=Math.max(...duelRows.map(r=>(r.f[2]-r.f[1])/r.fps));$('scrub').max=Math.ceil(upper*1000);playBoth(0)
+});
+$('another').onclick=()=>{$('pair').selectedIndex=($('pair').selectedIndex+1)%p.pairs.length;newPair()};
+$('pair').onchange=$('retry').onclick=newPair;
+$('seeA').onclick=()=>locate(duelRows[0]);$('seeB').onclick=()=>locate(duelRows[1]);
+$('playPair').onclick=()=>playing?seekBoth(offset):playBoth(lower);
+$('prev').onclick=()=>seekBoth(offset-1/duelRows[0].fps);$('step').onclick=()=>seekBoth(offset+1/duelRows[0].fps);
+$('freeze').onclick=()=>seekBoth(0);
+$('speed').onchange=()=>videos.forEach(v=>v.playbackRate=+$('speed').value);
+$('scrub').oninput=e=>seekBoth(+e.target.value/1000);
+
+function dayNow(){
+ const now=new Date();return new Date(now-now.getTimezoneOffset()*60000).toISOString().slice(0,10)
+}
+function target(){
+ const k=$('task').value;
+ return {k,total:count(p.rows,drills[k][1]),success:count(p.rows,k)}
+}
+function identified(){return p.mapped&&p.name!=='对手'}
+function valid(x){
+ return identified()&&x&&typeof x.id==='string'&&x.id.length<=220&&['match','practice'].includes(x.kind)
+ &&Object.keys(drills).includes(x.k)&&x.player===p.name&&typeof x.scene==='string'&&x.scene.length<=140
+ &&/^\d{4}-\d\d-\d\d$/.test(x.day)&&Number.isInteger(x.total)&&Number.isInteger(x.success)
+ &&x.total>0&&x.success>=0&&x.success<=x.total
+}
+function add(record){
+ if(!valid(record)){txt('saved','请核对日期、场景和次数。');return}
+ state.records=[record,...state.records.filter(x=>x.id!==record.id)];persist();showLog();
+ txt('saved',savedOK?'已保存在本机':'已加入本页，请导出留存')
+}
+function showLog(){
+ const {k,total,success}=target(),task=drills[k];
+ txt('logPlayer',p.name+' · 对阵 '+p.opp+'　'+p.tag+'　全场三拍，不沿用回看筛选');
+ $('plan').replaceChildren(el('h3',task[0]),el('p',task[2]),el('p','达标条件　'+task[3],'gap'));
+ txt('baseline','本场估计　'+frac(success,total)+'。练习时先积累 10 次符合起手条件的尝试，按相同标准记录。');
+ $('snapshot').disabled=!total||!identified();
+ for(const id of ['saveResult','download','upload'])$(id).disabled=!identified();
+ $('examples').disabled=!total;
+ const rows=state.records.filter(x=>valid(x)&&x.k===k).sort((a,b)=>b.day.localeCompare(a.day));
+ $('history').replaceChildren();$('progress').replaceChildren();
+ if(!rows.length)txt('progress',identified()?'还没有记录。保存本场基线，或填写一次练习。':'请先在工作台确认选手身份和换边，再为该选手记录训练。');
+ for(let type of ['match','practice']){
+  const subset=rows.filter(x=>x.kind===type);
+  const [latest,prior]=subset;
+  if(!latest)continue;
+  const title=type==='match'?'比赛基线':'训练自记';
+  if(prior){
+   const delta=(latest.success/latest.total-prior.success/prior.total)*100;
+   $('progress').append(el('p',title+' · 最近两次　'+frac(prior.success,prior.total)+' → '+frac(latest.success,latest.total)+'　'+(delta>0?'+':'')+delta.toFixed(1)+' 个百分点'+(latest.scene!==prior.scene?'　场景不同，请分开解读。':''),'strip'))
+  }
+  for(const row of subset){
+   const d=el('div','','row logitem');
+   d.append(el('span',row.day+'　'+title+' · '+row.scene),el('b',frac(row.success,row.total)));
+   const del=el('button','删除');del.onclick=()=>{
+    if(del.textContent==='删除'){del.textContent='确认删除';return}
+    state.records=state.records.filter(x=>x.id!==row.id);persist();showLog()
+   };
+   d.append(del);$('history').append(d)
+  }
+ }
+}
+$('snapshot').onclick=()=>{
+ const v=target();
+ add({...v,id:p.id+'-'+v.k,player:p.name,scene:p.tag+' · 对阵 '+p.opp,day:dayNow(),kind:'match'})
+};
+$('entry').onsubmit=e=>{
+ e.preventDefault();const total=+$('total').value,success=+$('success').value,scene=$('opponent').value.trim();
+ if(success>total||!scene){txt('saved','请填写训练场景，达成次数不能超过尝试次数。');return}
+ add({id:'log-'+Date.now(),player:p.name,k:$('task').value,day:$('day').value,kind:'practice',scene,total,success});$('success').value=''
+};
+$('download').onclick=()=>{
+ const a=el('a',''),rows=state.records.filter(valid);
+ a.href=URL.createObjectURL(new Blob([JSON.stringify({format:'BBA-drills-v1',player:p.name,rows})],{type:'application/json'}));
+ a.download='BBA-'+p.name+'-训练.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+};
+$('upload').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ try{
+  if(f.size>1000000)throw new Error();
+  const input=JSON.parse(await f.text());
+  if(input.format!=='BBA-drills-v1'||!Array.isArray(input.rows)||input.player!==p.name||!input.rows.every(valid))throw new Error();
+  const known=new Set(state.records.map(x=>x.id));let n=0;
+  for(const row of input.rows)if(!known.has(row.id)){state.records.push(row);known.add(row.id);n++}
+  persist();showLog();txt('saved','新增 '+n+' 条，已跳过重复记录。')
+ }catch{txt('saved','请使用当前选手导出的训练 JSON。')}
+ e.target.value=''
+};
+$('task').onchange=()=>{txt('saved','');showLog()};
+$('toLog').onclick=()=>{$('task').value=taskFor(topic);showView('log')};
+$('trainPair').onclick=()=>{$('task').value=code(duelRows[0])[0]==='P'?'escape':code(duelRows[0])[0]==='N'?'create':'keep';showView('log')};
+$('examples').onclick=()=>{topic=drills[$('task').value][1];resetFilter();active=null;showView('review')};
+$('goReview').onclick=()=>showView('review');$('goQuiz').onclick=$('toQuiz').onclick=()=>showView('quiz');
+$('goLog').onclick=()=>showView('log');
+$('stroke').add(new Option('全部起手球种',''));
+for(const shot of data.strokes)if(shot!=='发球')$('stroke').add(new Option(shot+'起手',shot));
+for(const [k,t] of Object.entries(types))$('topic').add(new Option(t[0],k));
+for(const [k,t] of Object.entries(drills))$('task').add(new Option(t[0],k));
+$('day').value=dayNow();
+data.people.forEach((x,i)=>$('athlete').add(new Option(x.tag.toUpperCase()+'　'+x.name,i)));
+for(const v of [film,...videos])v.onerror=()=>warn('无法读取片段，请确认媒体路径可用，并用支持 H.264 的浏览器打开。');
+$('athlete').onchange=changePlayer;
+if(!savedOK)warn('浏览器不允许本地存储，请及时导出训练记录。');
+__CAMERA_SCRIPT__
+changePlayer();
+</script></body></html>

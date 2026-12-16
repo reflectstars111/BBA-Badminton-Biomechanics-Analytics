@@ -211,6 +211,14 @@ class TrackNetDetector:
             return []
         width = frames[0].shape[1]
         height = frames[0].shape[0]
+        if context.get("low_angle"):
+            from badminton_data_process.tracking.shuttle.low_angle import associate, changing_peaks, motion_peaks
+            size = context.get("source_size", (width, height))
+            fps = context.get("fps", 30.)
+            small = [cv2.resize(f, (WIDTH, HEIGHT)) if f.shape[:2] != (HEIGHT, WIDTH) else f for f in frames]
+            peaks = self.consensus_peaks(small, context)
+            peaks = changing_peaks([cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) for f in small], peaks, fps)
+            return associate(peaks, size, fps, self.vis_threshold, motion_peaks(small, fps))
 
         median = context.get("median")
         if median is None:
@@ -303,3 +311,46 @@ class TrackNetDetector:
                 ):
                     progress_callback(start + 1, len(frames))
         return detections
+
+    def consensus_peaks(self, frames, context):
+        """Accumulate all overlapping predictions for each actual frame, never padding votes."""
+        self._ensure_model()
+        if not frames:
+            return []
+        if self._bg_mode != "concat":
+            raise ValueError("Low-angle TrackNet requires a concat background checkpoint")
+        small = [cv2.resize(f, (WIDTH, HEIGHT)) if f.shape[:2] != (HEIGHT, WIDTH) else f for f in frames]
+        background = context.get("median")
+        if background is None:
+            sample = np.linspace(0, len(small) - 1, min(len(small), 101), dtype=int)
+            background = np.median(np.stack([small[i] for i in sample]), axis=0).astype(np.uint8)
+        background = np.moveaxis(cv2.resize(background, (WIDTH, HEIGHT))[..., ::-1], -1, 0)
+        progress = context.get("progress_callback")
+        length = self._seq_len
+        peaks = []
+        pending = {}
+        votes = {}
+        if progress:
+            progress(0, len(small))
+        with torch.inference_mode():
+            for end in range(len(small)):
+                tensor = torch.from_numpy(self._build_input(small, background, end)).unsqueeze(0)
+                maps = self._model(tensor.to(self.device))[0]
+                for head in range(length):
+                    index = end - length + head + 1
+                    if index < 0:
+                        continue
+                    if index in pending:
+                        pending[index].add_(maps[head])
+                        votes[index] += 1
+                    else:
+                        pending[index] = maps[head].clone()
+                        votes[index] = 1
+                through = end if end == len(small) - 1 else end - length + 1
+                while len(peaks) <= through:
+                    i = len(peaks)
+                    heatmap = (pending.pop(i) / votes.pop(i)).cpu().numpy()
+                    peaks.append(_peak_candidates(heatmap, self.vis_threshold))
+                if progress and ((end + 1) % 10 == 0 or end + 1 == len(small)):
+                    progress(end + 1, len(small))
+        return peaks

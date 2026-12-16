@@ -53,7 +53,8 @@ def test_report_tables_and_stage_codes_pin_a_light_high_contrast_palette() -> No
         for component in config["components"]
         if component["type"] == "dataframe"
     ]
-    assert len(report_tables) == 6
+    assert len(report_tables) == 7
+    assert sum(table["props"].get("label") == "回合时间轴" for table in report_tables) == 1
     assert all(
         component["props"].get("elem_classes") == ["report-table"]
         for component in report_tables

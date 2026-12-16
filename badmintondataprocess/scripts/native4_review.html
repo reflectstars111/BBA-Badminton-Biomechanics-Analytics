@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BBA · 球轨迹与击球复核</title>
+<style>
+*{box-sizing:border-box}body{background:#eff3f1;margin:0;color:#153a34;font:15px/1.55 "Microsoft YaHei",sans-serif}
+main{max-width:1420px;margin:auto;padding:20px 3vw}header,nav,footer,.row{display:flex;align-items:center;flex-wrap:wrap;gap:10px}header{justify-content:space-between}h1{font-size:25px;margin:6px 0}
+a{color:#006552;text-decoration:none}small{color:#547168}button,select{padding:8px 12px;font:inherit;color:inherit;border:1px solid #c1d6ce;border-radius:7px;background:white;cursor:pointer;max-width:100%}
+button:hover,button.on{background:#d6f6e9}nav{margin:12px 0}article{display:grid;grid-template-columns:minmax(0,2.3fr) minmax(310px,1fr);gap:15px}
+section,aside{background:white;border:1px solid #d9e5df;border-radius:12px;overflow:hidden}
+aside{padding:14px}#board{position:relative;background:#091815}video{display:block;width:100%}
+#overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#overlay.edit{pointer-events:auto;cursor:crosshair}
+#timeline{width:100%;height:45px;cursor:pointer}#status,.row{margin:10px 14px}#list{overflow:auto;max-height:61vh;margin-top:10px}
+#list button{display:block;text-align:left;width:100%;margin-bottom:7px}#list b{font-weight:600}#list small{display:block}em{font-style:normal;color:#a45014}footer{margin-top:15px}.strong{background:#00634f;color:white}.strong:hover{background:#17745f}
+@media(max-width:920px){article{grid-template-columns:1fr}#list{max-height:40vh}}
+</style>
+<main><header><h1>球轨迹与击球复核</h1><div><a href="../index.html">数据集</a>　<a href="events.csv">击球候选表</a>　<a href="coverage.csv">覆盖统计</a></div></header>
+<small>赛后预标注 · 青色为检测轨迹，黄色为当前球点，粉色为本地修正。未检出的位置留空。球种与触球处境均待确认。</small>
+<nav><select id="game" aria-label="比赛"><option value="v1">v1 · 安洗莹 / 王祉怡 · 训练</option><option value="v2">v2 · 奈良冈功大 / 拉尼尔 · 训练</option><option value="v3">v3 · 李美妙 / 山口茜 · 验证</option><option value="v4">v4 · 林俊易 / 昆拉武特 · 测试</option></select><select id="clip" aria-label="片段"></select>
+<select id="speed" aria-label="速度"><option value="1">正常速度</option><option value=".5">半速</option><option value=".25">四分之一速</option></select>
+<label><input id="trace" type="checkbox" checked>显示轨迹</label></nav>
+<article><section><div id="board"><video id="v" controls playsinline preload="auto"></video><canvas id="overlay"></canvas></div>
+<canvas id="timeline" width="1100" height="45" title="点击定位。绿色为音画吻合，蓝色为画面支持，橙色待核"></canvas>
+<div class="row"><button id="longest" class="strong">定位最长连拍</button><button id="prev">← 前一帧</button><button id="next">后一帧 →</button><button id="edit">点选球心</button><button id="none">标为不可见</button><button id="undo">撤销</button></div>
+<div id="status"></div></section>
+<aside><b id="total"></b><br><small>点击击球卡片定位。连续拍数为当前候选起的可复核长度。</small><div id="list"></div></aside></article>
+<footer><button class="strong" id="save">导出球点修正</button><span id="saved"></span><small>暂停后点“点选球心”，在画面上点击一次即可修正该帧。关闭页面前请导出。击球方与球种可在教练工作台复核。</small></footer>
+</main>
+<script>
+const clips=__DATA__, $=id=>document.getElementById(id);
+const v=$("v"),layer=$("overlay"),ctx=layer.getContext("2d"),bar=$("timeline"),axis=bar.getContext("2d");
+let clip,frame=0,editing=false,changes=new Map(),steps=[],cards=[];
+function key(f){return clip.name+"_"+f}
+function at(f){let z=changes.get(key(f));return z?(z.visibility?[z.x,z.y,1]:null):clip.samples[f]}
+function render(t){
+ if(!clip||!v.videoWidth)return;
+ frame=Math.max(0,Math.min(clip.samples.length-1,Math.floor(t*30+.0001)));
+ let w=layer.width,h=layer.height;ctx.clearRect(0,0,w,h);
+ if($("trace").checked){
+ for(let i=Math.max(1,frame-12);i<=frame;i++){
+ let a=at(i-1),b=at(i);if(!a||!b)continue;
+ ctx.strokeStyle="#3ff6da";ctx.lineWidth=3;ctx.globalAlpha=(i-frame+13)/13;
+ ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();}
+ ctx.globalAlpha=1;let p=at(frame);
+ if(p){ctx.strokeStyle=changes.has(key(frame))?"#ff59a8":"#ffdf38";ctx.lineWidth=3;ctx.beginPath();ctx.arc(p[0],p[1],17,0,Math.PI*2);ctx.stroke()}}
+ let x=i=>(i+.5)*1100/clip.samples.length;
+ axis.clearRect(0,0,1100,45);axis.fillStyle="#9dd8c9";
+ for(let i=0;i<clip.samples.length;i++)if(at(i))axis.fillRect(x(i),26,Math.max(1,1100/clip.samples.length),9);
+ for(let e of clip.events){axis.fillStyle={multi:"#008869",visual:"#2675d2",review:"#c3691d"}[e.q];axis.fillRect(x(e.f)-2,6,5,20)}
+ axis.fillStyle="#162726";axis.fillRect(x(frame)-1,0,3,42);
+ let p=at(frame);
+ $("status").textContent="片段第 "+frame+" 帧　原片第 "+(clip.start+frame)+" 帧　"+(p?"球点 ("+p[0]+", "+p[1]+")":"无球点")+(changes.has(key(frame))?" · 已修正":p?" · 模型分数 "+p[2]:"");
+ $("saved").textContent="本次修正 "+changes.size+" 帧";
+ cards.forEach((b,i)=>b.classList.toggle("on",Math.abs(frame-clip.events[i].f)<=1));
+}
+function setEdit(flag){editing=flag;layer.classList.toggle("edit",flag);$("edit").classList.toggle("on",flag)}
+function seek(f){if(!v.videoWidth)return;v.pause();setEdit(false);v.currentTime=(Math.max(0,Math.min(clip.samples.length-1,f))+.35)/30}
+function openClip(){
+ setEdit(false);clip=clips.find(r=>r.name===$("clip").value);frame=0;v.pause();v.src=clip.video;v.load();
+ $("total").textContent=clip.events.length+" 个候选 · 检出球点 "+clip.n+" / "+clip.samples.length+" 帧";
+ cards=clip.events.map(e=>{let b=document.createElement("button"),head=document.createElement("b"),desc=document.createElement("small");
+ head.textContent=e.f+" 帧 · "+({near:"近端",far:"远端"}[e.side]||"击球方待核")+" · "+({multi:"音画",visual:"画面",review:"证据不足"}[e.q])+(e.state?" · "+e.state:"");
+ desc.textContent=e.note+(e.basis?"。"+e.basis:"")+(e.audio==null?"":"。音差 "+e.audio+" ms");
+ b.append(head,desc);b.onclick=()=>seek(e.f);return b});
+ $("list").replaceChildren(...cards);$("list").scrollTop=0;$("longest").disabled=clip.longest<2;
+}
+function game(){
+ let entries=clips.filter(c=>c.name.startsWith($("game").value)).sort((a,b)=>b.longest-a.longest);
+ $("clip").replaceChildren(...entries.map(c=>new Option(c.name+" · 最长 "+c.longest+" 拍",c.name)));openClip()
+}
+function correct(x,y){
+ if(!v.paused||!v.videoWidth||v.seeking)return;
+ steps.push([key(frame),changes.get(key(frame))]);
+ changes.set(key(frame),{video_stem:clip.name,split:clip.split,frame_id:frame,source_frame:clip.start+frame,width:v.videoWidth,height:v.videoHeight,x,y,visibility:x==null?0:1});
+ setEdit(false);render(v.currentTime)
+}
+v.onloadedmetadata=()=>{layer.width=v.videoWidth;layer.height=v.videoHeight;v.playbackRate=Number($("speed").value);render(0)};
+v.onseeked=v.onpause=()=>render(v.currentTime);v.onplay=()=>setEdit(false);
+function tick(){if(!v.paused)render(v.currentTime);requestAnimationFrame(tick)}
+$("game").onchange=game;$("clip").onchange=openClip;$("speed").onchange=()=>v.playbackRate=Number($("speed").value);$("trace").onchange=()=>render(v.currentTime);
+$("prev").onclick=()=>seek(frame-1);$("next").onclick=()=>seek(frame+1);
+$("longest").onclick=()=>{let i=clip.events.findIndex(e=>e.chain===clip.longest);if(i>=0){cards[i].click();cards[i].scrollIntoView({block:"nearest"})}};
+document.addEventListener("keydown",e=>{if(["SELECT","INPUT","VIDEO"].includes(e.target.tagName))return;
+if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();seek(frame+(e.key==="ArrowLeft"?-1:1))}});
+$("edit").onclick=()=>{v.pause();setEdit(!editing)};$("none").onclick=()=>{v.pause();correct(null,null)};
+$("undo").onclick=()=>{if(steps.length){let [k,prior]=steps.pop();prior?changes.set(k,prior):changes.delete(k);render(v.currentTime)}};
+layer.onclick=e=>{let rect=layer.getBoundingClientRect();correct(Math.floor((e.clientX-rect.left)*layer.width/rect.width),Math.floor((e.clientY-rect.top)*layer.height/rect.height))};
+bar.onclick=e=>seek(Math.floor(e.offsetX*clip.samples.length/bar.clientWidth));
+$("save").onclick=()=>{let a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify({version:"native04_edits_v1",edits:Array.from(changes.values())})],{type:"application/json"}));a.download="native04_edits.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)};
+game();tick();
+</script></html>

@@ -716,6 +716,7 @@ def process_video(
     player_roles: tuple[str, ...] = ('near', 'far'),
     pose_config: PoseRuntimeConfig | None = None,
     progress_callback: Callable[[int, int], None] | None = None,
+    low_angle: bool = False,
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
     require_opencv()
     pose_config = pose_config or PoseRuntimeConfig()
@@ -753,6 +754,13 @@ def process_video(
         corners,
         margin_ratio=court_mask_margin_ratio,
     )
+    side_tracker = None
+    if low_angle and detector == "rtmpose":
+        from badminton_data_process.tracking.player.low_angle import LowAngleTracker, shoe_contact
+        side_tracker = LowAngleTracker(homography, player_roles, near_max_missing_frames,
+                                       far_max_missing_frames, near_max_track_distance, far_max_track_distance)
+        # Apply the per-pose half-court masks after inference, including jumps.
+        court_mask.fill(255)
     try:
         _, near_threshold_y = court_to_image_point(
             homography,
@@ -805,7 +813,7 @@ def process_video(
                 yolo_image_size=yolo_image_size,
                 pose_config=pose_config,
             )
-            player_boxes = pick_player_boxes(
+            player_boxes = side_tracker.select(candidates) if side_tracker else pick_player_boxes(
                 candidates=candidates,
                 near_threshold_y=near_threshold_y,
                 track_states=track_states,
@@ -846,6 +854,10 @@ def process_video(
                 )
                 if anchors is None:
                     continue
+                if side_tracker and pose is not None:
+                    contact = shoe_contact(frame, {"pose": pose, "bbox": bbox}, pose_config.keypoint_threshold)
+                    if contact is not None:
+                        anchors = PlayerAnchors(anchors.body_center, contact)
                 player_poses[player_id] = pose
                 player_anchors[player_id] = anchors
                 ground_x = anchors.ground_contact.x
@@ -858,6 +870,10 @@ def process_video(
                     and -.65 <= court_x <= COURT_WIDTH_M + .65
                     and -.75 <= court_y <= 2 * NET_Y_M + .75
                 )
+                if side_tracker:
+                    ground_valid = ground_valid and (
+                        court_y <= NET_Y_M if player_id == "far" else court_y >= NET_Y_M
+                    )
                 # A stance change shifts the mean ankle location, but a one-frame
                 # displacement of metres is not reliable ground-position evidence.
                 last_ground = track_states[player_id].get("last_ground")
@@ -981,6 +997,7 @@ def track_players(
     player_roles: tuple[str, ...] = ('near', 'far'),
     pose_config: PoseRuntimeConfig | None = None,
     progress_callback: Callable[[int, int], None] | None = None,
+    low_angle: bool = False,
 ) -> int:
     if not player_roles or any(role not in {'near', 'far'} for role in player_roles):
         raise ValueError("player_roles must contain 'near', 'far', or both")
@@ -1018,6 +1035,7 @@ def track_players(
             player_roles=player_roles,
             pose_config=pose_config,
             progress_callback=report_video_progress,
+            low_angle=low_angle,
         )
         all_rows.extend(rows)
         summaries.append(summary)

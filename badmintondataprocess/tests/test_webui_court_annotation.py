@@ -121,8 +121,9 @@ def test_preview_chooses_best_candidate_from_multiple_video_times(monkeypatch) -
         ],
     )
 
-    def accepted_result(_frame, candidate, *, thresholds):
+    def accepted_result(_frame, candidate, *, thresholds, distance_map):
         _ = thresholds
+        assert distance_map.shape == _frame.shape[:2]
         score = 0.55 if candidate.frame_index == 10 else 0.91
         return CalibrationValidationResult(
             candidate,

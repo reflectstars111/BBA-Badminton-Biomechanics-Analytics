@@ -1,0 +1,35 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BBA · 跨换边复盘</title>
+<style>*{box-sizing:border-box}body{background:#f1f5f3;color:#183937;font:15px/1.65 'Segoe UI','Microsoft YaHei',sans-serif;margin:0}main{max-width:1240px;padding:2vw;margin:auto}h1,h2,p{margin:4px 0 9px}h1{font-size:24px}h2{font-size:19px}small{color:#45685f;font-size:13px}nav,header,.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}nav{margin:14px 0}button,select{border-radius:7px;padding:7px 11px;background:white;border:1px solid #c8d6cf;color:#173831;font:inherit;cursor:pointer}button:hover{border-color:#24866a}button.on{background:#085649;color:white}.cols{display:grid;grid-template-columns:44% auto;gap:14px}section{background:white;border-radius:16px;padding:18px;border:1px solid #dae6df;min-width:0}video{width:100%;aspect-ratio:16/9;background:#0b2421;border-radius:10px}strong{color:#116b50}table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:6px 4px;text-align:right;border-bottom:1px solid #e3ebe8}td:first-child,th:first-child{text-align:left}td:nth-child(2){color:#08644e;font-weight:bold}.clue{background:#eef6f1;padding:9px 13px;border-radius:10px;margin:12px 0}#cases{max-height:210px;overflow:auto;margin-top:10px}#cases button{width:100%;text-align:left;margin:2px 0;font-size:14px}#cases span{font-size:12px;opacity:.85}summary{cursor:pointer}a{color:#116b50}footer{margin-top:16px} @media(max-width:880px){.cols{grid-template-columns:1fr}section{padding:12px}main{padding:13px}button,select{font-size:14px}} </style>
+<main><header><h1>BBA　单场选手复盘</h1><small>按首段阵容和服装色差归人　/　实验性候选，需回看确认</small></header>
+<nav id="players"></nav><div class="cols"><section><h2 id="heading"></h2><p id="desc"></p><div class="clue" id="check"></div><h2>建议练习</h2><p id="train"></p><small id="turns"></small><h2>触球处境变化</h2><table><thead><tr><th>本方视角</th><th>全部</th><th>近端</th><th>远端</th></tr></thead><tbody id="stats"></tbody></table><p><small>三拍按本方、对手、本方计算。主动含半主动，受压含半被动。分母是首拍符合条件且第三拍处境可判断的样本。网前项按对方下一拍统计。近远端还对应不同局次。</small></p>
+<h2>球种提示</h2><p id="mix"></p><small>按连续片段中的高分候选汇总，不能推算全场球种占比或得分率。</small>
+<h2>对方如何回球</h2><p id="reply"></p><small>列出双方球种均可提示时出现最多的三种组合。按下方条件回看，不能据此断定战术意图。</small></section>
+<section><div class="row"><select id="topic" aria-label="片段类型"></select><select id="side" aria-label="本方位置"><option value="">两端</option><option value="near">本方近端</option><option value="far">本方远端</option></select><button id="play">回放</button></div>
+<p id="meta"></p><video id="movie" controls playsinline preload="metadata"></video><p id="story"></p><small id="num"></small><div id="cases"></div></section></div>
+<footer><small>只读快照 · 首段姓名来自已核对的阵容，换边由服装推断。处境由图像估计，重叠片段与不同筛选结果不可相加。四场各自对应不同对手，不能用本页给八人排名。</small>　<a href="evidence.csv">证据明细</a>　<a href="sides.csv">换边映射</a>　<a href="../rally_v3/index.html">连续回合</a></footer></main>
+<script>
+const data=__PLAYERS__,get=id=>document.getElementById(id),v=get('movie'),topics=['主动后受压','主动后持平或维持','受压转主动','受压后均势或仍受压','网前后对方受压','网前后对方未受压','双方球种均有提示','控网抢攻','拉吊突击','杀上网','防守反击','平抽相持','训练依据'];let team,cur;
+topics.forEach(k=>get('topic').add(new Option(k,k)));
+function select(c,b){
+ v.pause();cur=c;for(const x of get('cases').children)x.classList.toggle('on',x===b);
+ get('meta').textContent=c.stem+' · 原片 '+c.time+' · 片段第 '+c.start+'–'+c.end+' 帧'; get('story').textContent=(c.note?c.note+' · ':'')+c.text;
+ v.onloadedmetadata=()=>{v.currentTime=Math.max(0,c.start/30-.7)};v.src=c.path;
+}
+function match(c,k){return k==='训练依据'?c.drill:c.kind===k}
+function filter(){
+ const list=get('cases');list.replaceChildren();cur=null;v.pause();v.onloadedmetadata=null;v.removeAttribute('src');v.load();
+ const items=team.clips.filter(c=>match(c,get('topic').value)&&(!get('side').value||c.side===get('side').value));
+ get('num').textContent='符合条件 '+items.length+' 组';get('story').textContent='';get('meta').textContent='该位置暂无对应片段';get('play').disabled=!items.length;
+ items.forEach(c=>{let b=document.createElement('button');b.textContent=c.stem+' · '+c.time+' · '+(c.side==='near'?'近端':'远端')+'　';let s=document.createElement('span');s.textContent=c.text.split(' → ').map(q=>q.split(' · ')[0].split(' ')[1]).join(' → ');b.append(s);b.onclick=()=>select(c,b);list.append(b)});if(items.length)select(items[0],list.firstChild)
+}
+function choose(p){
+ team=data[p];for(let b of get('players').children)b.classList.toggle('on',b.dataset.name===p);
+ get('heading').textContent=p+'　对阵 '+team.opp;get('desc').textContent=team.insight[0];get('check').textContent=team.insight[1];get('check').hidden=!team.insight[1];
+ get('train').textContent=team.training;get('turns').textContent='换边后首个已识别片段　'+(team.turns.join('、')||'暂无');
+ get('topic').value=team.focus?'训练依据':team.clips[0]?.kind||topics[0];
+ get('mix').textContent=team.shots.map(t=>t.join(' ')).join('　');get('reply').textContent=team.replies;
+ get('stats').replaceChildren();['主动 → 受压','受压 → 主动','网前后对方受压'].forEach((title,i)=>{let row=get('stats').insertRow();row.insertCell().textContent=title;for(let side of ['','near','far']){const n=j=>team.clips.filter(c=>(!side||c.side===side)&&c.kind===topics[j]).length;let a=n(i*2),b=a+n(i*2+1);row.insertCell().textContent=b?a+' / '+b:'—'}});for(let o of get('topic').options){o.textContent=o.value+' · '+team.clips.filter(c=>match(c,o.value)).length}get('side').value='';filter()
+}
+for(let p of Object.keys(data)){let b=document.createElement('button');b.textContent=data[p].tag.toUpperCase()+' '+p;b.dataset.name=p;b.onclick=()=>choose(p);get('players').append(b)}
+get('topic').onchange=get('side').onchange=filter;get('play').onclick=()=>{v.currentTime=Math.max(0,cur.start/30-.7);v.play().catch(e=>{if(e.name!=='AbortError')get('meta').textContent='无法播放，请检查本地片段文件。'})};v.ontimeupdate=()=>{if(cur&&!v.paused&&v.currentTime>cur.end/30+.9)v.pause()};choose(Object.keys(data)[0])
+</script></html>

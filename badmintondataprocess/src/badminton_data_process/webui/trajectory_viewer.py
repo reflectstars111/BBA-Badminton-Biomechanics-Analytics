@@ -115,7 +115,8 @@ def viewer_data(report: dict[str, Any]) -> dict[str, Any]:
             "prediction_model": prediction_model,
             "label_note": quality_note,
             "confidence": confidence, "start": start_time, "end": end_time,
-            "first_frame": start, "points": points, "status": shot["status"],
+            "first_frame": start, "last_frame_exclusive": end,
+            "points": points, "status": shot["status"],
             "reconstruction_span": shot.get("reconstruction_span"),
             "reason": shot.get("reason", ""),
         })

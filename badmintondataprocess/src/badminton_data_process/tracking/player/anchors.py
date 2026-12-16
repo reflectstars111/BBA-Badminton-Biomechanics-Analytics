@@ -14,6 +14,7 @@ class AnchorSource(str, Enum):
     POSE_TORSO = "pose_torso"
     POSE_ANKLES = "pose_ankles"
     POSE_SINGLE_ANKLE = "pose_single_ankle"
+    POSE_SHOE_EDGE = "pose_shoe_edge"
     LEGACY_IMAGE_XY = "legacy_image_xy"
 
 

@@ -3,7 +3,9 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import logging
 import math
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,7 +13,7 @@ from typing import Iterable, Mapping
 
 import numpy as np
 
-from badminton_data_process.analysis.biomechanics.events import ACTION_EVENT_FIELDS
+from badminton_data_process.analysis.biomechanics.events import ACTION_EVENT_FIELDS, LOW_ANGLE_EVENT_VERSION
 from badminton_data_process.core.io import read_csv_rows, write_csv_rows
 from badminton_data_process.tracking.player.pose import (
     COCO_KEYPOINT_NAMES,
@@ -104,6 +106,9 @@ STROKE_GROUP_LABELS = {
     "defensive_lift": ("挑球", "Lift"),
     "net_drop": ("网前小球", "Net shot"),
     "cross_court_net": ("网前小球", "Net shot"),
+    "block": ("挡小球", "Block"),
+    "push": ("推球", "Push"),
+    "net_kill": ("扑球", "Net kill"),
 }
 
 
@@ -340,6 +345,7 @@ class BSTRuntime:
                 f"num_classes={num_classes}; {exc}"
             ) from exc
         self.model.eval()
+        self.use_positions = model_name != "BST_0"
         self.torch = torch
         self.device = selected_device
         self.labels = bst_class_labels(num_classes)
@@ -356,9 +362,9 @@ class BSTRuntime:
             position = torch.from_numpy(sample.position).unsqueeze(0).to(self.device)
             shuttle = torch.from_numpy(sample.shuttle).unsqueeze(0).to(self.device)
             lengths = torch.tensor([sample.valid_length], device=self.device)
-            probabilities = torch.softmax(
-                self.model(pose, shuttle, position, lengths), dim=1
-            )[0]
+            logits = (self.model(pose, shuttle, position, lengths) if self.use_positions
+                      else self.model(pose, shuttle, lengths))
+            probabilities = torch.softmax(logits, dim=1)[0]
             values, indices = torch.topk(probabilities, k=min(2, len(self.labels)))
         return [
             (int(index), float(value))
@@ -372,6 +378,38 @@ def _decode_label(label: str) -> tuple[str | None, str, str]:
     side, chinese = label.split("_", 1)
     role = "far" if side == "Top" else "near"
     return role, _ENGLISH.get(chinese, chinese), chinese
+
+
+def _temporal_vote(first, second):
+    """Pool top-two support without renormalizing away unknown or opposing-side mass."""
+    scores = {}
+    for predictions in (first, second):
+        for index, confidence in predictions:
+            scores[index] = scores.get(index, 0.) + .5 * confidence
+    return sorted(scores.items(), key=lambda pair: -pair[1])[:2]
+
+
+def _overhead_conflict(event, players, threshold, stroke):
+    if stroke not in {"net_drop", "cross_court_net", "block", "lift", "defensive_lift"}:
+        return False
+    frame = _int(event.get("candidate_frame"))
+    if frame is None:
+        return False
+    raised = 0
+    for row in players:
+        current = _int(row.get("frame_id"))
+        if (row.get("player_id") != event["player_id"] or current is None
+                or abs(current - frame) > 2 or _true(row.get("is_interpolated"))):
+            continue
+        points = {p.name: p for p in pose_keypoints_from_json(str(row.get("pose_keypoints_json") or ""))
+                  if p.confidence >= threshold}
+        nose = points.get("nose")
+        hand = event.get("racket_hand")
+        wrists = [p for name, p in points.items() if name.endswith("_wrist")
+                  and (hand not in ("left", "right") or name == hand + "_wrist")]
+        if nose and any(p.y < nose.y for p in wrists):
+            raised += 1
+    return raised >= 3
 
 
 def classify_events_with_bst(
@@ -391,9 +429,27 @@ def classify_events_with_bst(
         for row in rows:
             destination.setdefault((row.get("video_stem", ""), row.get("rally_id", "")), []).append(row)
     dimensions: dict[str, tuple[int, int]] = {}
+    suggestion_path = os.environ.get("BBA_LOW_ANGLE_STROKES")
+    review_model = None
+    feature_index = None
     output: list[dict[str, object]] = []
     for source_event in events:
         event: dict[str, object] = dict(source_event)
+        if suggestion_path and event.get("event_version") == LOW_ANGLE_EVENT_VERSION:
+            from . import stroke_fusion, stroke_training
+
+            try:
+                if feature_index is None:
+                    review_model = json.loads(Path(suggestion_path).read_text(encoding="utf-8"))
+                    if review_model.get("version") == stroke_fusion.VERSION:
+                        feature_index = stroke_fusion.FusionIndex(player_rows, shuttle_rows, events)
+                    else:
+                        feature_index = stroke_training.FlightFeatures(player_rows, shuttle_rows)
+                module = stroke_fusion if review_model.get("version") == stroke_fusion.VERSION else stroke_training
+                event["low_angle_suggestion"] = module.suggest(review_model, feature_index, event) or ""
+            except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
+                logging.getLogger(__name__).warning("Skipping low-angle suggestions: %s", exc)
+                suggestion_path = None
         video_path = str(event.get("video_path", ""))
         if video_path not in dimensions:
             try:
@@ -425,12 +481,41 @@ def classify_events_with_bst(
             output.append(event)
             continue
         predictions, model_id = runtime.predict(sample)
+        low_angle = event.get("event_version") == LOW_ANGLE_EVENT_VERSION
+        frame = _int(event.get("candidate_frame"))
+        if low_angle and frame is not None:
+            # Give the outgoing part of the stroke a second view. Do not alter the
+            # descriptor window used by the rest of the biomechanics pipeline.
+            start = max(0, frame - seq_len // 10)
+            outgoing = build_bst_input(
+                dict(event, window_start_frame=start, window_end_frame=start + seq_len),
+                players_by_group.get(group, []), shuttles_by_group.get(group, []),
+                frame_width=width, frame_height=height, seq_len=seq_len,
+                pose_style=pose_style, keypoint_threshold=keypoint_threshold,
+            )
+            if outgoing.eligibility == "eligible":
+                other, _ = runtime.predict(outgoing)
+                predictions = _temporal_vote(predictions, other)
+                model_id += "/two_windows"
         top_index, top_confidence = predictions[0]
         predicted_role, stroke_class, stroke_class_zh = _decode_label(runtime.labels[top_index])
-        if predicted_role is not None and predicted_role != event.get("player_id"):
+        cues = event.get("evidence_source", "").split("|")
+        if low_angle and "smooth_arc_review" in cues:
+            eligibility, reason = "not_eligible", "smooth_arc_without_contact"
+        elif low_angle and "repeat_side_review" in cues:
+            eligibility, reason = "not_eligible", "possible_duplicate_contact"
+        elif predicted_role is not None and predicted_role != event.get("player_id"):
             eligibility, reason = "not_eligible", "predicted_player_mismatch"
         elif top_confidence < min_confidence or stroke_class == "unknown":
             eligibility, reason = "not_eligible", "low_confidence_or_unknown"
+        elif low_angle and _overhead_conflict(event, players_by_group.get(group, []),
+                                              keypoint_threshold, stroke_class):
+            eligibility, reason = "not_eligible", "overhead_pose_conflict"
+        elif low_angle and (
+            ("lift_review" in event.get("evidence_source", "") and stroke_class in {"smash", "net_kill", "net_drop"})
+            or ("smash_review" in event.get("evidence_source", "") and stroke_class in {"lift", "clear", "net_drop"})
+        ):
+            eligibility, reason = "not_eligible", "outgoing_flight_conflict"
         else:
             eligibility, reason = "eligible", ""
         event.update(
@@ -460,6 +545,37 @@ def classify_events_with_bst(
     return output
 
 
+def _needs_second_view(event):
+    if (event.get("event_version") != LOW_ANGLE_EVENT_VERSION or event.get("player_id") != "far"
+            or event.get("event_eligibility") != "eligible"
+            or event.get("classification_reject_reason") not in
+            {"predicted_player_mismatch", "low_confidence_or_unknown"}):
+        return False
+    cues = set(event["evidence_source"].split("|"))
+    return ("wrist_motion" in cues and not cues.intersection({"smooth_arc_review", "repeat_side_review"})
+            and ("racket_head" in cues or "lift_review" in cues or "smash_review" in cues
+                 or {"alternating_flight", "outgoing_direction"} <= cues))
+
+
+def second_view(classified, players, shuttles, runtime, *, keypoint_threshold, min_confidence):
+    """Retry ambiguous distant contacts without unreliable projected court positions."""
+    indices = [i for i, item in enumerate(classified) if _needs_second_view(item)]
+    retried = classify_events_with_bst(
+        [classified[i] for i in indices], players, shuttles, runtime,
+        seq_len=30, pose_style="JnB_bone", keypoint_threshold=keypoint_threshold,
+        min_confidence=max(.55, min_confidence),
+    )
+    for i, alternative in zip(indices, retried, strict=True):
+        if (alternative["classification_eligibility"] != "eligible"
+                or not alternative["model_id"].endswith("/two_windows")):
+            continue
+        original = classified[i]
+        alternative["primary_rejection"] = original["classification_reject_reason"]
+        alternative["primary_model_id"] = original["model_id"]
+        alternative["primary_top2_json"] = original["top2_json"]
+        classified[i] = alternative
+
+
 def classify_action_events_csv(
     action_events_csv: Path,
     player_tracks_csv: Path,
@@ -467,6 +583,7 @@ def classify_action_events_csv(
     *,
     repository: Path | None,
     weights: Path,
+    fallback_weights: Path | None = None,
     device: str,
     model_name: str,
     pose_style: str,
@@ -495,16 +612,28 @@ def classify_action_events_csv(
             event["classification_reject_reason"] = reason
         write_csv_rows(action_events_csv, ACTION_EVENT_FIELDS, events)
         return {"status": "degraded", "classified_events": 0, "reason": reason}
+    players = read_csv_rows(player_tracks_csv)
+    shuttles = read_csv_rows(shuttle_tracks_csv)
     classified = classify_events_with_bst(
         events,
-        read_csv_rows(player_tracks_csv),
-        read_csv_rows(shuttle_tracks_csv),
+        players,
+        shuttles,
         runtime,
         seq_len=seq_len,
         pose_style=pose_style,
         keypoint_threshold=keypoint_threshold,
         min_confidence=min_confidence,
     )
+    fallback_status = "unused"
+    if fallback_weights and model_name != "BST_0" and any(map(_needs_second_view, classified)):
+        try:
+            secondary = BSTRuntime(None, fallback_weights, device=device, model_name="BST_0",
+                                   pose_style="JnB_bone", seq_len=30, num_classes=25)
+            second_view(classified, players, shuttles, secondary, keypoint_threshold=keypoint_threshold,
+                        min_confidence=min_confidence)
+            fallback_status = secondary.model_id
+        except (ImportError, OSError, RuntimeError, AttributeError) as exc:
+            fallback_status = f"unavailable: {exc}"
     write_csv_rows(action_events_csv, ACTION_EVENT_FIELDS, classified)
     return {
         "status": "success",
@@ -512,4 +641,5 @@ def classify_action_events_csv(
             event["classification_eligibility"] == "eligible" for event in classified
         ),
         "model_id": runtime.model_id,
+        "fallback_model": fallback_status,
     }

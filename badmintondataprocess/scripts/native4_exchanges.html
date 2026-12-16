@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BBA · 连续攻防复盘</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f4f3;color:#173435;font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}
+main{max-width:1420px;margin:auto;padding:20px 3vw}header,.bar,.spread{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.spread,header{justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:24px}h2{font-size:19px}.brand{display:inline-block;padding:3px 10px;color:#d4fd74;background:#063e3b;border-radius:6px;margin-right:12px;font:bold 20px/1.6 Arial}
+small,.muted{color:#57716e;font-size:13px}button,select{font:inherit;background:white;border:1px solid #cfdad6;border-radius:8px;padding:6px 12px;color:inherit;cursor:pointer}button:hover,select:hover{border-color:#008674}button:disabled{opacity:.5;cursor:default}button:focus-visible,select:focus-visible{outline:3px solid #eaa03d}
+.layout{display:grid;grid-template-columns:290px minmax(0,1fr);gap:16px;margin-top:14px}
+aside,article{background:white;border:1px solid #dce4e0;border-radius:15px;overflow:hidden}
+aside{display:flex;flex-direction:column;max-height:min(910px,calc(100vh - 98px))}.filters{display:grid;gap:8px;padding:16px 14px;border-bottom:1px solid #dce4e0}#list{padding:6px;overflow:auto;min-height:100px}
+#list button{display:block;width:100%;border:0;text-align:left;margin-bottom:3px;padding:10px 11px}#list button:hover{background:#eef7f3}#list button.active{color:#fff;background:#0b514b}#list button.active small{color:#c6e6d9}
+#list b{font-variant-numeric:tabular-nums}.badge{font-size:12px;padding:1px 7px;border-radius:5px;background:#e9f6ed;color:#146252}
+.heading,.body{padding:12px 18px}.heading{line-height:1.5}video{width:100%;max-height:49vh;display:block;background:#101818;aspect-ratio:16/9}
+.primary{background:#0b514b;color:white;border-color:#0b514b}#strip{display:flex;gap:6px;overflow:auto;padding:12px 0 10px;scrollbar-width:thin}#strip button{flex:auto;min-width:105px;padding:6px;line-height:1.55;text-align:left;border-top:3px solid #3983b7}#strip button[data-team=near]{border-top-color:#00826b}
+#strip button.active{background:#e4f4ed;box-shadow:inset 0 0 0 1px #0c7059}#strip b{font-size:14px}em{font-style:normal;color:#93521a;background:#fff3dc;border-radius:4px;font-size:11px;padding:1px 3px}
+#status{background:#f3f7f6;border-radius:8px;padding:10px 12px;min-height:65px}#tip{font-size:14px;margin-top:10px}#err{color:#923312}
+@media(max-width:850px){.layout{grid-template-columns:minmax(0,1fr)}aside{max-height:none}.filters{display:flex;flex-wrap:wrap;padding:9px}#list{display:flex;min-height:0}#list button{min-width:205px}header{gap:3px}main{padding:10px}.heading,.body{padding:10px}button,select{font-size:14px;padding:5px 8px}#strip button{min-width:98px}}
+</style>
+<main>
+<header><h1><span class="brand">BBA</span>连续攻防复盘</h1><span class="muted">本地只读快照　·　补查与疑似球种不计入正式统计</span></header>
+<div class="layout">
+<aside><div class="filters">
+<select id="game" aria-label="原片"><option value="">全部原片</option></select>
+<select id="mode" aria-label="检索类型"></select>
+<select id="role" aria-label="发起方"><option value="">双方发起</option><option value="near">近端发起</option><option value="far">远端发起</option></select>
+<small id="total" aria-live="polite"></small></div>
+<div id="list"></div></aside>
+<article>
+<div class="heading spread"><div><h2 id="title"></h2><div class="muted" id="sub"></div></div><span class="badge" id="kind"></span></div>
+<video id="video" controls playsinline preload="metadata"></video><p id="err" role="alert"></p>
+<div class="body">
+<div class="spread"><div class="bar"><button class="primary" id="play">播放片段</button><button id="prev">上一拍</button><button id="next">下一拍</button>
+<select id="rate" aria-label="倍速"><option value="1">原速</option><option value=".5">0.5 倍</option><option value=".25">0.25 倍</option></select></div>
+<small>点击下方任一拍定位　·　左右键切换</small></div>
+<div id="strip"></div><div id="status" aria-live="polite"></div>
+<p id="tip"></p><small id="end"></small>
+</div></article>
+</div>
+</main>
+<script type="application/json" id="dataset">__PAYLOAD__</script>
+<script>
+const {records,sources,guide}=JSON.parse(document.querySelector('#dataset').textContent);
+const $=id=>document.getElementById(id),v=$('video'),roleName={near:'近端',far:'远端'};
+let current=null,active=-1,serial=0;
+function add(parent,tag,txt,cls=''){const el=document.createElement(tag);el.textContent=txt;el.className=cls;parent.append(el);return el}
+for(const [key,val] of Object.entries(sources))$('game').add(new Option(key.toUpperCase()+' · '+val,key));
+for(const q of Object.keys(guide))$('mode').add(new Option(q,q));
+function highlight(i){
+ if(!current||active===i)return;
+ active=i;const s=current.steps[i];
+ for(const [j,b] of Array.from($('strip').children).entries())b.classList.toggle('active',j===i);
+ const btn=$('strip').children[i],box=$('strip');
+ if(btn.offsetLeft-box.offsetLeft<box.scrollLeft||btn.offsetLeft-box.offsetLeft+btn.offsetWidth>box.scrollLeft+box.clientWidth)box.scrollLeft+=btn.getBoundingClientRect().left-box.getBoundingClientRect().left-box.clientWidth/2+btn.offsetWidth/2;
+ $('prev').disabled=i===0;$('next').disabled=i===current.steps.length-1;
+ $('status').replaceChildren();
+ add($('status'),'b','第 '+(i+1)+' 拍 · '+roleName[s.side]+' · 片段第 '+s.frame+' 帧 · 原片第 '+(current.start+s.frame)+' 帧');
+ add($('status'),'div',s.source+'　'+(s.reason||'请回看触球动作'),'muted');
+}
+function seek(i){if(!current||i<0||i>=current.steps.length)return;v.pause();v.currentTime=(current.steps[i].frame+.2)/30;highlight(i)}
+function beginning(){return Math.max(0,current.steps[0].frame/30-.7)}
+function choose(r,button){
+ const id=++serial;v.pause();current=r;active=-1;$('err').textContent='';
+ for(const b of $('list').children)b.classList.toggle('active',b===button);
+ $('title').textContent=r.tag.toUpperCase()+'  /  回合 '+r.rid+'　'+r.steps.length+' 拍';
+ $('sub').textContent=sources[r.tag]+'　·　第 '+r.steps[0].frame+' – '+r.steps.at(-1).frame+' 帧';
+ $('kind').textContent=r.kind;$('tip').textContent=guide[$('mode').value];$('end').textContent='停止原因　'+r.stop;
+ $('strip').replaceChildren();$('strip').scrollLeft=0;
+ r.steps.forEach((s,i)=>{const b=add($('strip'),'button','');b.dataset.team=s.side;
+ add(b,'small',roleName[s.side]+' · '+s.frame+' 帧');add(b,'div',s.shot?(s.observed?'':'疑似')+s.shot:'球种待核');
+ add(b,'b',s.level||'处境待核');if(s.review)add(b,'em','补查');b.onclick=()=>seek(i)});
+ v.onloadedmetadata=()=>{if(serial===id){v.playbackRate=Number($('rate').value);seek(0)}};
+ v.src=r.video;highlight(0)
+}
+function filter(){
+ const mode=$('mode').value,all=mode==='连续回合'||mode==='补拍复核';
+ $('role').disabled=all;if(all)$('role').value='';
+ const items=records.filter(r=>(!$('game').value||r.tag===$('game').value)&&(!$('role').value||r.side===$('role').value)&&
+ (mode==='补拍复核'?r.query==='连续回合'&&r.steps.some(s=>s.review):r.query===mode));
+ $('list').replaceChildren();$('total').textContent='找到 '+items.length+' 组 · 按连续拍数排序';
+ items.forEach(r=>{const b=add($('list'),'button','');const line=add(b,'div','','spread');
+ add(line,'b',r.tag.toUpperCase()+'  /  回合 '+r.rid);add(line,'span',r.steps.length+' 拍','badge');
+ add(b,'small',r.kind+' · 第 '+r.steps[0].frame+' 帧');b.onclick=()=>choose(r,b)});
+ $('play').disabled=$('prev').disabled=$('next').disabled=!items.length;
+ if(items.length)choose(items[0],$('list').firstElementChild);
+ else{serial++;current=null;v.pause();v.onloadedmetadata=null;v.removeAttribute('src');v.load();
+ for(const id of ['strip','status','kind','sub','end','err'])$(id).replaceChildren();
+ $('title').textContent='没有符合条件的片段';$('tip').textContent=guide[mode];$('status').textContent='可切换原片或发起方，查看其他候选。'}
+}
+for(const key of ['mode','role','game'])$(key).onchange=filter;
+v.onerror=()=>{if(current)$('err').textContent='无法播放。请将页面保留在数据集的 rally_v3 目录内。'};
+v.ontimeupdate=()=>{if(!current||v.paused)return;
+ const t=v.currentTime*30;let i=0;while(i+1<current.steps.length&&current.steps[i+1].frame<=t)i++;
+ highlight(i);if(t>=current.steps.at(-1).frame+24)v.pause()};
+$('play').onclick=()=>{if(!current)return;v.currentTime=beginning();v.play()};
+$('rate').onchange=()=>v.playbackRate=Number($('rate').value);
+$('prev').onclick=()=>seek(active-1);$('next').onclick=()=>seek(active+1);
+document.onkeydown=e=>{if(['SELECT','VIDEO'].includes(e.target.tagName))return;if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();seek(active+(e.key==='ArrowLeft'?-1:1))}};
+filter();
+</script>
+</html>

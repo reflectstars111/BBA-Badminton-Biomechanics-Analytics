@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BBA · 单打录像数据集</title>
+<style>
+*{box-sizing:border-box} body{margin:0;background:#f3f5f2;color:#182c29;font:15px/1.55 "Microsoft YaHei",sans-serif}
+main{max-width:1320px;margin:auto;padding:26px 3vw}h1{font-size:30px;margin:8px 0}b,a{color:#066357}
+small{letter-spacing:.13em;font-weight:bold} a{text-decoration:none}a:hover{text-decoration:underline}
+nav,section,header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}
+nav{margin:18px 0}select,button{border:1px solid #c3d4ce;background:white;border-radius:8px;font:inherit;color:inherit;padding:9px;cursor:pointer;max-width:100%}
+button:hover{background:#d1f1e1} article{display:grid;grid-template-columns:minmax(0,2fr) minmax(280px,1fr);gap:20px}
+aside,figure{margin:0;background:white;border:1px solid #dde4df;border-radius:12px;overflow:hidden}
+aside{padding:18px}video,canvas{width:100%;display:block;background:#102421;max-height:66vh;object-fit:contain}
+figcaption{padding:14px}p{margin:10px 0;color:#4d635f}#choices{display:flex;gap:6px;flex-wrap:wrap;max-height:30vh;overflow:auto}
+#choices button{padding:4px 9px;font-size:14px}button.active{background:#065f53;color:white}
+footer{margin-top:24px} @media(max-width:800px){article{grid-template-columns:1fr}main{padding:14px}}
+</style><main>
+<header><div><small>BBA　/　NATIVE 04　·　V1</small><h1>单打录像数据集</h1></div>
+<section><a href="segments.csv">片段索引</a><a href="views.csv">视角索引</a><a href="pose.csv">姿态索引</a><a href="qc.csv">质检记录</a></section></header>
+<p id="summary"></p>
+<nav><select id="match" aria-label="比赛"></select><select id="mode" aria-label="类型"><option>对打候选</option><option>低视角与侧面</option><option>双人姿态预标注</option><option>主视角抽查</option><option>其他视角抽查</option></select>
+<button id="back">上一条</button><button id="next">下一条</button></nav>
+<article><figure><video id="video" controls playsinline preload="metadata"></video><canvas id="image" style="display:none"></canvas><figcaption id="caption"></figcaption></figure>
+<aside><b id="name"></b><p id="help"></p><p id="detail"></p><div id="choices"></div></aside></article>
+<footer>本机研究用 · 片段采用从 0 开始的原片帧号，结束帧不包含在内。<p>所有候选待复核。主视角描述摄像机位置，不能证明正在对打。训练、验证、测试按整场隔离。姿态和视角均含机器预标注。</p></footer></main>
+<script>
+const data=__DATA__;
+const $=id=>document.getElementById(id);
+let index=0,items=[],version=0;
+$('summary').textContent=data.summary;
+data.matches.forEach(m=>$('match').add(new Option(m.name)));
+const hints=['带音轨的 30 fps 片段。点击数字选片。声音提示的数字为片段内帧号，可能包含鞋声与掌声。','经抽帧查看的其他角度。可能是慢放或同一分的回放，请勿据此计算比赛速度或独立回合数。','青色代表近端，黄色代表远端。图中只显示通过阈值的关键点。','底线后方的标准转播全景，含回合间隙。','特写、侧拍、观众与转场等画面。'];
+function render(n){
+ let v=++version,m=$('mode').selectedIndex;
+ index=(n+items.length)%items.length;
+ let r=items[index],vid=$('video'),canvas=$('image');
+ vid.pause();vid.style.display=m<2?'block':'none';canvas.style.display=m<2?'none':'block';
+ $('caption').textContent=r.file;
+ $('detail').textContent=r.desc;
+ $('help').textContent=hints[m];
+ $('name').textContent=$('mode').value+'　'+(index+1)+' / '+items.length;
+ if(m<2){vid.src=r.file;vid.load()}
+ else{
+ let img=new Image(); img.onload=()=>{if(v!==version)return;
+ let ctx=canvas.getContext('2d');canvas.width=img.width;canvas.height=img.height;ctx.drawImage(img,0,0);
+ for(let p of r.labels||[]){
+ ctx.strokeStyle=ctx.fillStyle=p[0]?'#ffe258':'#32ffce';ctx.lineWidth=3;
+ let w=img.width,h=img.height;
+ let point=i=>[p[5+i*3]*w,p[6+i*3]*h];
+ for(let [a,b] of [[5,6],[5,7],[7,9],[6,8],[8,10],[5,11],[6,12],[11,12],[11,13],[13,15],[12,14],[14,16]]){
+ if(p[7+a*3]&&p[7+b*3]){ctx.beginPath();ctx.moveTo(...point(a));ctx.lineTo(...point(b));ctx.stroke()}}
+ for(let j=0;j<17;j++){if(p[7+3*j]){ctx.beginPath();ctx.arc(...point(j),4,0,Math.PI*2);ctx.fill()}}}
+ };img.src=r.file;}
+ for(let [j,btn] of Array.from($('choices').children).entries())btn.classList.toggle('active',j===index);
+}
+function reset(){
+ items=data.matches[$('match').selectedIndex].sets[$('mode').selectedIndex];
+ $('choices').replaceChildren(...items.map((r,j)=>{let b=document.createElement('button');b.textContent=r.id;b.onclick=()=>render(j);return b}));
+ $('choices').scrollTop=0;render(0);
+}
+$('match').onchange=$('mode').onchange=reset;$('back').onclick=()=>render(index-1);$('next').onclick=()=>render(index+1);reset();
+</script></html>

@@ -367,7 +367,7 @@ def build_web_report(run_dir: Path) -> dict[str, Any]:
         },
         "development": {
             "bone_action_detail": "二维动作分析基础版已上线；BST 击球分类需另行配置官方权重。",
-            "planned_items": ["持拍手与球拍关键点", "三维多机位标定", "经标注验证的动作质量评分"],
+            "planned_items": ["全回合连续球拍跟踪", "三维多机位标定", "经标注验证的动作质量评分"],
         },
         "outputs": {
             **summary.get("outputs", {}),

@@ -1,0 +1,40 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>*{box-sizing:border-box}body{margin:0 auto;max-width:1100px;padding:18px;background:#eef4f2;color:#163933;font:15px/1.6 "Microsoft YaHei",sans-serif}
+header,.row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}section{padding:16px;background:white;border:1px solid #d8e4df;border-radius:14px;margin:12px 0}
+h1,h2,p{margin:4px 0 9px}h1{font-size:23px}h2{font-size:18px}button,select,a{padding:7px 12px;background:white;border:1px solid #a8c6bb;color:#0b5649;border-radius:8px;cursor:pointer;font:inherit;text-decoration:none}button:hover,a:hover{border-color:#137a64}.active,button.on{background:#0c6655;color:white}button:disabled{opacity:.4}video{display:block;width:100%;max-height:52vh;background:#09201f;border-radius:9px;margin:10px 0}
+small{color:#42635c}table{width:100%;text-align:left;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #dfebe6}b{color:#096753}#note{padding:9px;background:#e8f4ef;border-radius:6px}
+@media(max-width:640px){body{font-size:13px;padding:8px}section{padding:10px}td,th{padding:4px}button,select{padding:5px 8px}}</style>
+<title>BBA · 触球处境独立盲评</title><header><h1>触球处境盲评</h1><button id="export">导出复核 JSON</button></header>
+<section><p>判断指定一方在触球瞬间能否从容选择线路。结合击球点、身体平衡与到位情况。触球方或时刻有误请选择“触球不符”，遮挡等情况可选“无法判断”。</p>
+<p id="counter"></p><video muted controls playsinline id="movie"></video><div class="row"><button id="prev">上一拍</button><button id="back">−1 帧</button><button id="play" class="active">回放触球</button><button id="forward">+1 帧</button><button id="next">下一拍</button></div><p></p><div class="row" id="labels"></div><p id="note"></p>
+<small>每次选择后点“下一拍”。进度保存在当前浏览器，请导出留存。近远端各自随机抽样，隐藏两版结论。<a href="audit.html">返回对照页</a></small></section>
+<script>const $=id=>document.getElementById(id),v=$('movie'),data=__PAYLOAD__;
+let pos=0,items;
+function clip(r){
+ v.pause();v.onloadedmetadata=()=>{v.currentTime=r.frame/30};v.src=r.path;
+ $('counter').textContent=(pos+1)+' / '+items.length+'　'+r.stem+' · 片段第 '+r.frame+' 帧 · 原片第 '+r.source_frame+' 帧 · '+(r.side==='near'?'近端':'远端');
+ $('prev').disabled=!pos;$('next').disabled=pos===items.length-1;
+}
+$('play').onclick=()=>{v.currentTime=Math.max(0,items[pos].frame/30-1);v.play().catch(e=>{if(e.name!=='AbortError')$('counter').textContent='检查本地视频路径'})};
+v.ontimeupdate=()=>{if(!v.paused&&items.length&&v.currentTime>items[pos].frame/30+.8)v.pause()};
+$('prev').onclick=()=>{if(pos){pos--;show()}};$('next').onclick=()=>{if(pos+1<items.length){pos++;show()}};
+$('back').onclick=()=>{v.pause();v.currentTime=Math.max(0,v.currentTime-1/30)};
+$('forward').onclick=()=>{v.pause();v.currentTime+=1/30};
+items=data;const key='bba-blind-v5-'+items.map(r=>r.stem+'-'+r.frame).join('_');
+let saved={},persist=true;
+try{saved=JSON.parse(localStorage.getItem(key)||'{}')}catch(e){persist=false}
+function show(){
+ clip(items[pos]);statusLine()
+}
+function statusLine(){
+ for(let b of $('labels').children)b.classList.toggle('on',b.textContent===saved[pos]);
+ $('note').textContent='已评 '+Object.keys(saved).length+' / '+items.length+'　'+(persist?'':'浏览器未保存，请及时导出')
+}
+for(const label of ['被动','半被动','均势','半主动','主动','触球不符','无法判断']){
+ let b=document.createElement('button');b.textContent=label;b.onclick=()=>{saved[pos]=label;try{localStorage.setItem(key,JSON.stringify(saved))}catch(e){persist=false}statusLine()};$('labels').append(b)
+}
+$('export').onclick=()=>{
+ const rows=items.flatMap((r,i)=>saved[i]?[{...r,label:saved[i]}]:[]);
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(rows)],{type:'application/json'}));a.download='native4_blind_v5.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+};pos=Math.max(0,items.findIndex((r,i)=>!saved[i]));show()
+</script></html>

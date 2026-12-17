@@ -1,0 +1,44 @@
+package app.bba.replay
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class MockPlaybackTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun coachPlaysGroupAndEachShotPauses() {
+        compose.onNodeWithText("查看示例报告").performClick()
+        compose.waitUntilExactlyOneExists(hasTestTag("video-rendered"), 45_000)
+        compose.onNodeWithText("AI 教练").performClick()
+        compose.onNodeWithText("吊球后为什么转为被动？").performClick()
+        compose.waitUntilExactlyOneExists(hasText("回看第 1 组"), 15_000)
+        compose.onNodeWithText("回看第 1 组").performScrollTo().performClick()
+        assertPausedAt("0:04.400")
+        listOf("0:03.000", "0:03.600", "0:04.400").forEachIndexed { index, timestamp ->
+            compose.onNodeWithTag("shot-${index + 1}").performScrollTo().performClick()
+            assertPausedAt(timestamp)
+        }
+        compose.onNodeWithText("全屏").performClick()
+        compose.waitUntilExactlyOneExists(hasText("退出全屏"), 10_000)
+        assertPausedAt("0:04.400")
+        compose.onNodeWithText("退出全屏").performClick()
+        compose.waitUntilExactlyOneExists(hasText("AI 教练"), 10_000)
+        compose.onNodeWithText("这场比赛怎么练？").performScrollTo().performClick()
+        compose.waitUntilExactlyOneExists(hasText("暂无可回看的证据。"), 15_000)
+        compose.onNodeWithText("回看第 1 组").assertDoesNotExist()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun assertPausedAt(timestamp: String) {
+        val position = hasTestTag("video-position") and hasText(timestamp)
+        compose.waitUntilExactlyOneExists(position, 20_000)
+        compose.onNodeWithText("播放").assertIsDisplayed()
+        compose.onNode(position).assertIsDisplayed()
+    }
+}

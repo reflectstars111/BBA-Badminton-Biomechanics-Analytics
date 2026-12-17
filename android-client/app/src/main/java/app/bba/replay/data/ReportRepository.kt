@@ -30,6 +30,7 @@ data class AppEnvironment(
     val repository: ReportRepository?,
     val exampleId: String? = null,
     val mockEndpoint: String? = null,
+    val workflow: WorkflowRepository? = null,
 ) {
     val isMock: Boolean get() = exampleId != null
 }

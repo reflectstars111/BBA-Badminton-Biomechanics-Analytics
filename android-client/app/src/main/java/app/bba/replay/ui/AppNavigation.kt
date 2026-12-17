@@ -11,8 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -23,17 +22,32 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import android.net.Uri
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import app.bba.replay.data.AppEnvironment
+import app.bba.replay.data.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppNavigation(environment: AppEnvironment, activity: Activity) {
+internal fun AppNavigation(
+    environment: AppEnvironment,
+    activity: Activity,
+    coordinator: SubmissionCoordinator,
+    health: Health?,
+    username: String?,
+    host: String?,
+    switchMode: (() -> Unit)?,
+    logout: (() -> Unit)?,
+    refreshHealth: () -> Unit,
+) {
+    val workflow = requireNotNull(environment.workflow)
+    val reports = requireNotNull(environment.repository)
+    var draft by remember { mutableStateOf(AnalysisDraft()) }
+    val currentHealth by rememberUpdatedState(health)
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route ?: "matches"
@@ -71,14 +85,49 @@ fun AppNavigation(environment: AppEnvironment, activity: Activity) {
     ) { padding ->
         NavHost(nav, "matches", modifier = Modifier.padding(padding)) {
             composable("matches") {
-                MatchesScreen(environment.exampleId?.let { id -> { nav.navigate("report/$id") } })
+                MatchesScreen(
+                    openExample = environment.exampleId?.let { id -> { nav.navigate("report/${Uri.encode(id)}") } },
+                    newAnalysis = {
+                        draft = AnalysisDraft()
+                        if (!environment.isMock) refreshHealth()
+                        nav.navigate("import")
+                    },
+                    history = {
+                        TaskHistory(workflow, coordinator) { id -> nav.navigate("task/${Uri.encode(id)}") }
+                    },
+                )
             }
-            composable("profile") { ProfileScreen(environment) }
+            composable("profile") { ProfileScreen(environment, username, host, switchMode, logout) }
+            composable("import") {
+                ImportScreen(draft, workflow, environment.isMock, host, currentHealth,
+                    back = { nav.popBackStack() },
+                    next = { nav.navigate("court") { launchSingleTop = true } })
+            }
+            composable("court") {
+                CourtScreen(draft, workflow, coordinator, environment.isMock, { nav.popBackStack() }) { id ->
+                    nav.navigate("task/${Uri.encode(id)}") { popUpTo("matches") }
+                }
+            }
+            composable("task/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) {
+                val id = requireNotNull(it.arguments?.getString("id"))
+                TaskDetailScreen(id, workflow, coordinator, environment.isMock,
+                    back = { nav.popBackStack() },
+                    openReport = { nav.navigate("report/${Uri.encode(id)}") },
+                    openImport = {
+                        draft = AnalysisDraft()
+                        if (!environment.isMock) refreshHealth()
+                        nav.navigate("import")
+                    },
+                    replaceTask = { newId ->
+                        nav.navigate("task/${Uri.encode(newId)}") {
+                            popUpTo("task/{id}") { inclusive = true }
+                        }
+                    },
+                )
+            }
             composable("report/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) {
                 val id = requireNotNull(it.arguments?.getString("id"))
-                environment.repository?.let { repository ->
-                    ReportScreen(id, repository, environment.isMock, activity) { nav.popBackStack() }
-                }
+                ReportScreen(id, reports, environment.isMock, activity) { nav.popBackStack() }
             }
         }
     }
@@ -93,17 +142,14 @@ internal fun MockLabel(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun MatchesScreen(openExample: (() -> Unit)?) {
+private fun MatchesScreen(openExample: (() -> Unit)?, newAnalysis: () -> Unit, history: @Composable () -> Unit) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Text("我的比赛", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-        if (openExample == null) {
-            Text("尚未配置比赛服务。", color = Muted)
-            return
-        }
-        Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = CourtGreen)) {
+        Button(newAnalysis, Modifier.fillMaxWidth()) { Text("新建分析") }
+        if (openExample != null) Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = CourtGreen)) {
             Canvas(Modifier.fillMaxWidth().height(148.dp).background(
                 Brush.horizontalGradient(listOf(Color(0xFF183F30), Color(0xFF102720)))
             )) {
@@ -128,11 +174,18 @@ private fun MatchesScreen(openExample: (() -> Unit)?) {
                 Button(openExample, modifier = Modifier.fillMaxWidth()) { Text("查看示例报告") }
             }
         }
+        history()
     }
 }
 
 @Composable
-private fun ProfileScreen(environment: AppEnvironment) {
+private fun ProfileScreen(
+    environment: AppEnvironment,
+    username: String?,
+    host: String?,
+    switchMode: (() -> Unit)?,
+    logout: (() -> Unit)?,
+) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Text("我的", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
@@ -144,9 +197,14 @@ private fun ProfileScreen(environment: AppEnvironment) {
                     Text("连接 ${environment.mockEndpoint}", style = MaterialTheme.typography.bodyMedium)
                     Text("比赛统计和教练回答来自固定样例。该模式仅用于开发验收。", color = Muted)
                 } else {
-                    Text("比赛服务待配置。", color = Muted)
+                    Text(username ?: "已登录", color = Lime)
+                    host?.let { Text(it, color = Muted) }
                 }
             }
         }
+        if (switchMode != null) OutlinedButton(switchMode) {
+            Text(if (environment.isMock) "切换到测试环境" else "切换到模拟体验")
+        }
+        if (logout != null) OutlinedButton(logout) { Text("退出登录") }
     }
 }

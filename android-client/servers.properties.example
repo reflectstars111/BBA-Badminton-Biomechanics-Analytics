@@ -1,0 +1,6 @@
+# Pass the actual endpoints to Gradle with -P or set them in your own Gradle user properties.
+# Leave blank until the team provides its HTTPS endpoints.
+bbaTestApiUrl=
+bbaReleaseApiUrl=
+# Debug-only mock host. USB reverse uses the default loopback.
+bbaMockHost=127.0.0.1

@@ -10,13 +10,24 @@ android {
         applicationId = "app.bba.replay"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    fun endpoint(property: String): String {
+        val value = providers.gradleProperty(property).orElse("").get()
+        require(value.isEmpty() || value.matches(Regex("""https://[A-Za-z0-9.-]+(?::[0-9]+)?/api/v1/"""))) {
+            "$property must be an HTTPS URL ending in /api/v1/"
+        }
+        return "\"$value\""
+    }
     buildTypes {
+        release {
+            buildConfigField("String", "REAL_API_URL", endpoint("bbaReleaseApiUrl"))
+        }
         debug {
             applicationIdSuffix = ".debug"
+            buildConfigField("String", "REAL_API_URL", endpoint("bbaTestApiUrl"))
             val host = providers.gradleProperty("bbaMockHost").orElse("127.0.0.1").get()
             require(host == "127.0.0.1" || host == "10.0.2.2")
             buildConfigField("String", "MOCK_API_URL", "\"http://$host:8787/api/v1/\"")

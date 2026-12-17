@@ -1,0 +1,93 @@
+package app.bba.replay.data
+
+import android.content.Context
+import android.util.AtomicFile
+import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.util.UUID
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+internal data class TaskSubmission(
+    val key: String,
+    val request: AnalysisRequest,
+    val analysisId: String? = null,
+    val draftId: String? = null,
+)
+
+internal interface SubmissionStorage {
+    suspend fun read(): TaskSubmission?
+    suspend fun save(value: TaskSubmission)
+    suspend fun clear()
+}
+
+internal class TaskJournal(context: Context, owner: String) : SubmissionStorage {
+    private val file = AtomicFile(File(context.noBackupFilesDir, "analysis-${localKey(owner)}"))
+    private val adapter = moshi.adapter(TaskSubmission::class.java)
+
+    override suspend fun read() = withContext(Dispatchers.IO) {
+        val bytes = try { file.readFully() } catch (_: FileNotFoundException) { return@withContext null }
+        adapter.fromJson(bytes.decodeToString()) ?: throw IOException("Submission journal is empty")
+    }
+
+    override suspend fun save(value: TaskSubmission) = withContext(Dispatchers.IO) {
+        val stream = file.startWrite()
+        try {
+            stream.write(adapter.toJson(value).encodeToByteArray())
+            file.finishWrite(stream)
+        } catch (error: Exception) {
+            file.failWrite(stream)
+            throw error
+        }
+    }
+
+    override suspend fun clear() = withContext(Dispatchers.IO) { file.delete() }
+}
+
+internal class PendingSubmission : IOException()
+
+internal class SubmissionCoordinator(
+    private val repository: WorkflowRepository,
+    private val journal: SubmissionStorage,
+) {
+    suspend fun latest(): TaskSubmission? = mutex.withLock { journal.read() }
+
+    suspend fun submit(
+        request: AnalysisRequest,
+        restartFrom: String? = null,
+        draftId: String? = null,
+    ): AnalysisTask = mutex.withLock {
+        val prior = journal.read()
+        val current = when {
+            prior == null -> newEntry(request, draftId)
+            prior.analysisId == null && prior.request != request -> throw PendingSubmission()
+            prior.analysisId == null -> prior
+            prior.request != request || restartFrom == prior.analysisId ||
+                (draftId != null && draftId != prior.draftId) -> newEntry(request, draftId)
+            else -> prior
+        }
+        finish(current)
+    }
+
+    suspend fun resume(): AnalysisTask? = mutex.withLock { journal.read()?.let { finish(it) } }
+
+    private suspend fun newEntry(request: AnalysisRequest, draftId: String?) =
+        TaskSubmission(UUID.randomUUID().toString(), request, draftId = draftId).also { journal.save(it) }
+
+    private suspend fun finish(entry: TaskSubmission): AnalysisTask {
+        entry.analysisId?.let { return repository.task(it) }
+        val task = try {
+            repository.create(entry.key, entry.request)
+        } catch (error: ApiFailure) {
+            // A validated rejection cannot have created a task for this request.
+            if (error.status == 422 || error.status == 404) withContext(NonCancellable) { journal.clear() }
+            throw error
+        }
+        withContext(NonCancellable) { journal.save(entry.copy(analysisId = task.id)) }
+        return task
+    }
+
+    private companion object { val mutex = Mutex() }
+}

@@ -8,27 +8,12 @@ import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Path
 
-class RealReportRepository(private val base: HttpUrl, token: () -> String?) : ReportRepository {
-    init {
-        require(base.isHttps && base.encodedPath.endsWith("/api/v1/"))
-        require(sameOrigin(base, base) && base.query == null && base.fragment == null)
-    }
+class RealReportRepository internal constructor(private val connection: RealConnection) : ReportRepository {
+    constructor(base: HttpUrl, token: () -> String?) : this(RealConnection(base, token))
 
-    override val mediaClient = httpClient().addInterceptor { chain ->
-        val request = chain.request()
-        if (!sameOrigin(base, request.url) || !request.url.encodedPath.startsWith(base.encodedPath)) {
-            throw ProtocolFailure()
-        }
-        val bearer = token()?.takeIf(String::isNotBlank) ?: throw ApiFailure(401, null)
-        val response = chain.proceed(request.newBuilder().header("Authorization", "Bearer $bearer").build())
-        if (response.header("X-BBA-Mock") != null) {
-            response.close()
-            throw ProtocolFailure()
-        }
-        response
-    }.build()
-
-    private val api = retrofit(base, mediaClient).create(RealReportApi::class.java)
+    private val base get() = connection.base
+    override val mediaClient get() = connection.media
+    private val api = retrofit(base, connection.api).create(RealReportApi::class.java)
 
     override suspend fun report(id: String): ReplayReport {
         val dto = api.report(id).bodyOrThrow()

@@ -2,4 +2,4 @@ package app.bba.replay
 
 import app.bba.replay.data.AppEnvironment
 
-internal fun buildEnvironment() = AppEnvironment(repository = null)
+internal fun buildMockEnvironment(): AppEnvironment? = null

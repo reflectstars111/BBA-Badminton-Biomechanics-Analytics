@@ -1,0 +1,222 @@
+package app.bba.replay.ui
+
+import android.content.Context
+import android.net.ConnectivityManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import app.bba.replay.data.*
+import app.bba.replay.player.LocalVideoPlayer
+import app.bba.replay.player.clockText
+import java.util.Locale
+import kotlinx.coroutines.*
+
+internal class AnalysisDraft {
+    val id: String = java.util.UUID.randomUUID().toString()
+    var local by mutableStateOf<LocalVideo?>(null)
+    var upload by mutableStateOf<UploadInfo?>(null)
+    var options by mutableStateOf(CaptureOptions())
+}
+
+internal const val DEFAULT_UPLOAD_CAP = 2L * 1024 * 1024 * 1024
+private const val LARGE_UPLOAD = 50L * 1024 * 1024
+private data class Transfer(val sent: Long, val total: Long)
+
+@Composable
+internal fun ImportScreen(
+    draft: AnalysisDraft,
+    repository: WorkflowRepository,
+    mock: Boolean,
+    host: String?,
+    health: Health?,
+    back: () -> Unit,
+    next: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var readJob by remember { mutableStateOf<Job?>(null) }
+    var uploadJob by remember { mutableStateOf<Job?>(null) }
+    var selecting by remember { mutableStateOf(false) }
+    var uploading by remember { mutableStateOf(false) }
+    var transfer by remember { mutableStateOf<Transfer?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var confirm by remember { mutableStateOf(false) }
+    var playing by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            readJob?.cancel()
+            readJob = scope.launch {
+                selecting = true
+                playing = false
+                error = null
+                try {
+                    val video = readLocalVideo(context, uri)
+                    draft.local = video
+                    draft.upload = null
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    error = "无法读取所选视频，请重新选择。"
+                } finally {
+                    selecting = false
+                }
+            }
+        }
+    }
+    val local = draft.local
+    val cap = health?.maxBytes ?: DEFAULT_UPLOAD_CAP
+
+    fun begin() {
+        if (uploading || selecting) return
+        if (draft.upload != null) {
+            next()
+            return
+        }
+        if (!mock && local == null) return
+        uploading = true
+        error = null
+        transfer = null
+        playing = false
+        uploadJob = scope.launch {
+            try {
+                var lastUpdate = 0L
+                val expected = coroutineContext.job
+                val result = if (mock) repository.upload(null) else uploadVideo(
+                    context, repository, requireNotNull(local), cap,
+                ) { sent, total ->
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (sent == 0L || sent == total || now - lastUpdate >= 150) {
+                        lastUpdate = now
+                        scope.launch { if (expected.isActive) transfer = Transfer(sent, total) }
+                    }
+                }
+                draft.upload = result
+                next()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (problem: Exception) {
+                error = failureText(problem) + if (mock) "" else " 如已传完，服务器可能已经收到视频。"
+            } finally {
+                uploading = false
+                transfer = null
+            }
+        }
+    }
+
+    FlowPage("新建分析", mock, back) {
+        Text("选择比赛录像", style = MaterialTheme.typography.headlineSmall)
+        if (mock) MessageCard("相册视频可在本机预览。模拟分析始终使用仓库的 demo.mp4，所选录像不会发送给模拟服务。")
+        Button(
+            { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+            enabled = !uploading && !selecting,
+        ) { Text(if (local == null) "从相册选择视频" else "重新选择视频") }
+        if (selecting) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (local != null) {
+            Text(local.name, style = MaterialTheme.typography.titleMedium)
+            val size = local.bytes?.let(::formatBytes) ?: "大小未知"
+            val duration = local.durationMs?.let(::clockText) ?: "时长未知"
+            val dimensions = if (local.width != null && local.height != null) "${local.width} × ${local.height}" else "分辨率未知"
+            Text("$duration   $size   $dimensions", color = Muted)
+            if (playing) {
+                LocalVideoPlayer(local.uri)
+            } else {
+                local.thumbnail?.let { bitmap ->
+                    Image(bitmap.asImageBitmap(), "所选视频缩略图", Modifier.fillMaxWidth().height(160.dp),
+                        contentScale = ContentScale.Fit)
+                }
+            }
+            OutlinedButton({ playing = !playing }, enabled = !uploading) {
+                Text(if (playing) "关闭本机预览" else "预览所选视频")
+            }
+            if (local.durationMs == null) Text("手机未能读出视频信息，服务器仍可尝试转码支持的格式。", color = Muted)
+        }
+        Text("素材类型", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            InputKind.entries.forEach { kind ->
+                FilterChip(draft.options.input == kind, { draft.options = draft.options.copy(input = kind) },
+                    label = { Text(kind.label) }, enabled = !uploading)
+            }
+        }
+        Text("拍摄机位", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ViewKind.entries.forEach { kind ->
+                FilterChip(draft.options.view == kind, { draft.options = draft.options.copy(view = kind) },
+                    label = { Text(kind.label) }, enabled = !uploading)
+            }
+        }
+        if (!mock) {
+            val retention = health?.retentionDays ?: draft.upload?.retentionDays
+            Text("视频将上传至 $host，用于转码、球场标定和比赛分析。"
+                + if (retention == null) " 保留期限以服务端为准。" else " 服务保留约 $retention 天。", color = Muted)
+            Text("上传上限 ${formatBytes(cap)}。仅上传你有权处理的录像。", color = Muted)
+        }
+        error?.let { MessageCard(it) }
+        if (uploading) {
+            val current = transfer
+            when {
+                mock -> Text("正在获取模拟素材")
+                current == null -> Text("正在读取视频，准备上传")
+                current.sent >= current.total -> Text("已传输 ${formatBytes(current.total)}，等待服务器转码")
+                else -> Text("已上传 ${formatBytes(current.sent)} / ${formatBytes(current.total)}")
+            }
+            if (current != null && current.sent < current.total) {
+                LinearProgressIndicator({ (current.sent.toDouble() / current.total).toFloat() }, Modifier.fillMaxWidth())
+            } else {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            OutlinedButton({
+                uploadJob?.cancel()
+                error = if (mock) "已取消。" else "已停止等待，已发送到服务器的数据可能仍在处理中。"
+            }) { Text("取消上传") }
+        } else {
+            Button(
+                {
+                    when {
+                        mock || draft.upload != null -> begin()
+                        local == null -> Unit
+                        !supportedVideo(local.name) -> error = "请选择 MP4、MOV、MKV 或 AVI 视频。"
+                        (local.bytes ?: 0L) > cap -> error = "视频超过服务上传大小限制。"
+                        else -> confirm = true
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !selecting && (mock || local != null || draft.upload != null),
+            ) { Text(when {
+                draft.upload != null -> "继续球场标定"
+                mock -> "使用演示素材进行标定"
+                error != null -> "重新尝试上传"
+                else -> "上传并准备标定"
+            }) }
+        }
+    }
+
+    if (confirm) {
+        val metered = context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+        val large = local?.bytes?.let { it >= LARGE_UPLOAD } ?: true
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text(if (metered && large) "当前网络可能产生较多流量" else "确认上传录像") },
+            text = { Text("将所选录像传输至 $host 并等待服务器转码。") },
+            confirmButton = { Button({ confirm = false; begin() }) { Text("开始上传") } },
+            dismissButton = { TextButton({ confirm = false }) { Text("取消") } },
+        )
+    }
+}
+
+internal fun formatBytes(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> String.format(Locale.ROOT, "%.1f KiB", bytes / 1024.0)
+    bytes < 1024L * 1024 * 1024 -> String.format(Locale.ROOT, "%.1f MiB", bytes / (1024.0 * 1024))
+    else -> String.format(Locale.ROOT, "%.2f GiB", bytes / (1024.0 * 1024 * 1024))
+}

@@ -1,0 +1,269 @@
+package app.bba.replay.ui
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import app.bba.replay.court.*
+import app.bba.replay.data.*
+import kotlinx.coroutines.*
+import okhttp3.OkHttpClient
+import okhttp3.ResponseBody
+import retrofit2.Response
+import retrofit2.http.GET
+import retrofit2.http.Url
+import retrofit2.http.Streaming
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.io.IOException
+import java.io.File
+import java.util.Locale
+
+@Composable
+internal fun CourtScreen(
+    draft: AnalysisDraft,
+    repository: WorkflowRepository,
+    coordinator: SubmissionCoordinator,
+    mock: Boolean,
+    back: () -> Unit,
+    openTask: (String) -> Unit,
+) {
+    val context = LocalContext.current.applicationContext
+    val upload = draft.upload
+    if (upload == null) {
+        FlowPage("球场标定", mock, back) { MessageCard("请先选择并上传录像。", "返回", back) }
+        return
+    }
+    val options = draft.options
+    val scope = rememberCoroutineScope()
+    var frame by rememberSaveable(upload.id, options) { mutableStateOf<Int?>(null) }
+    var inputFrame by rememberSaveable(upload.id, options) { mutableStateOf("") }
+    var request by remember { mutableIntStateOf(0) }
+    var retrying by remember { mutableStateOf(true) }
+    var preview by remember { mutableStateOf<CourtPreview?>(null) }
+    var bitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var points by remember { mutableStateOf(emptyList<Point>()) }
+    var reset by remember { mutableIntStateOf(0) }
+    var confirmed by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Int?>(null) }
+    var loadingError by remember { mutableStateOf<String?>(null) }
+    var submitError by remember { mutableStateOf<String?>(null) }
+    var submitting by remember { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf(false) }
+
+    fun load(target: Int?) {
+        frame = target
+        confirmed = false
+        preview = null
+        bitmap = null
+        points = emptyList()
+        loadingError = null
+        submitError = null
+        retrying = true
+        request += 1
+    }
+
+    LaunchedEffect(upload.id, options, request) {
+        try {
+            val current = repository.preview(upload, options, if (mock) null else frame)
+            if (current.width <= 0 || current.height <= 0) throw ProtocolFailure()
+            val image = if (mock) mockFrame(context.cacheDir, current, upload.fps, repository.mediaClient)
+                else loadPreviewImage(current, repository.mediaClient)
+            preview = current
+            bitmap = image
+            points = courtPoints(current.reference)
+            inputFrame = current.frame.toString()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            loadingError = failureText(error)
+        } finally {
+            retrying = false
+        }
+    }
+
+    val current = preview
+    val image = bitmap
+    val issue = courtIssue(points)
+    val ready = !retrying && !submitting && current != null && image != null
+    FlowPage("球场标定", mock, back) {
+        Text("${upload.name}  ·  ${options.input.label} / ${options.view.label}")
+        if (retrying) LinearProgressIndicator(Modifier.fillMaxWidth())
+        loadingError?.let {
+            MessageCard(it, "重试此帧") { load(frame) }
+            if (!mock && frame != null) OutlinedButton({ load(null) }) { Text("使用服务器推荐帧") }
+        }
+        if (current != null && image != null) {
+            Text("代表帧 ${current.frame}", style = MaterialTheme.typography.titleLarge)
+            current.captureCheck?.let { Text(it, color = Muted) }
+            current.warnings.forEach { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (mock) Text("模拟服务使用固定代表帧，换帧与拍摄质量检查由真实服务提供。", color = Muted)
+            if (!mock && upload.frameCount > 0) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        inputFrame, { inputFrame = it.filter(Char::isDigit).take(9) },
+                        Modifier.weight(1f), label = { Text("帧号 0–${upload.frameCount - 1}") }, singleLine = true,
+                        enabled = !submitting, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    )
+                    val selected = inputFrame.toIntOrNull()?.takeIf { it in 0 until upload.frameCount }
+                    OutlinedButton({ selected?.let(::load) },
+                        enabled = !submitting && selected != null && selected != current.frame) { Text("使用此帧") }
+                }
+            }
+            key(current.id, request, submitting) {
+                val courtImage = remember(image) { image.asImageBitmap() }
+                CourtEditor(courtImage, current.width, current.height, points, reset) {
+                    if (!submitting) {
+                        points = it
+                        confirmed = false
+                        submitError = null
+                    }
+                }
+            }
+            Text("轻点添加角点。拖动角点微调，双指缩放，拖动画布空白处平移。", color = Muted)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ reset++ }, enabled = !submitting) { Text("重置视图") }
+                OutlinedButton({
+                    points = courtPoints(current.reference)
+                    confirmed = false
+                    submitError = null
+                }, enabled = current.reference != null && !submitting) { Text("恢复推荐") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({
+                    points = emptyList()
+                    confirmed = false
+                    submitError = null
+                }, enabled = !submitting) { Text("清空重画") }
+                if (!mock && frame != null) OutlinedButton({ load(null) }, enabled = !submitting) { Text("推荐帧") }
+            }
+            points.forEachIndexed { index, point ->
+                TextButton({ editing = index }, enabled = !submitting) {
+                    Text("${CORNER_LABELS[index]}  ${decimal(point.x)}, ${decimal(point.y)}  编辑")
+                }
+            }
+            issue?.let { Text(it, color = Muted) }
+            submitError?.let { MessageCard(it) }
+            if (submitting) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Button({ confirmed = true }, Modifier.fillMaxWidth(), enabled = ready && issue == null && !confirmed) {
+                Text(if (confirmed) "四角已确认" else "确认四角")
+            }
+            OutlinedButton({ dialog = true }, Modifier.fillMaxWidth(), enabled = ready && confirmed && issue == null) {
+                Text("提交分析")
+            }
+        }
+    }
+
+    val editAt = editing
+    if (editAt != null && editAt in points.indices) {
+        CoordinateDialog(CORNER_LABELS[editAt], points[editAt], { editing = null }) {
+            points = points.toMutableList().apply { this[editAt] = it }
+            confirmed = false
+            submitError = null
+            editing = null
+        }
+    }
+
+    if (dialog && current != null && ready && confirmed) {
+        AlertDialog(
+            onDismissRequest = { dialog = false },
+            title = { Text("确认提交分析") },
+            text = { Text("将使用当前素材、机位和已确认的四角创建任务。") },
+            confirmButton = {
+                Button({
+                    dialog = false
+                    submitting = true
+                    submitError = null
+                    val body = AnalysisRequest(current, options, points.coordinates())
+                    scope.launch {
+                        try {
+                            openTask(coordinator.submit(body, draftId = draft.id).id)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            if (error is ApiFailure && error.code == "PREVIEW_MISMATCH") load(null)
+                            submitError = failureText(error)
+                        } finally {
+                            submitting = false
+                        }
+                    }
+                }) { Text("确认提交") }
+            },
+            dismissButton = { TextButton({ dialog = false }) { Text("返回检查") } },
+        )
+    }
+}
+
+private val CORNER_LABELS = listOf("左上", "右上", "右下", "左下")
+private fun decimal(value: Double) = String.format(Locale.ROOT, "%.4f", value)
+
+@Composable
+private fun CoordinateDialog(label: String, point: Point, close: () -> Unit, submit: (Point) -> Unit) {
+    var x by remember(point) { mutableStateOf(decimal(point.x)) }
+    var y by remember(point) { mutableStateOf(decimal(point.y)) }
+    val result = x.toDoubleOrNull()?.let { value -> y.toDoubleOrNull()?.let { Point(value, it) } }
+        ?.takeIf(Point::insideContract)
+    AlertDialog(
+        onDismissRequest = close, title = { Text("编辑${label}角") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("归一化坐标范围 −2 至 3，允许画外角点。")
+                OutlinedTextField(x, { x = it }, label = { Text("横坐标 x") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii))
+                OutlinedTextField(y, { y = it }, label = { Text("纵坐标 y") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii))
+            }
+        },
+        confirmButton = { Button({ result?.let(submit) }, enabled = result != null) { Text("应用坐标") } },
+        dismissButton = { TextButton(close) { Text("取消") } },
+    )
+}
+
+internal interface PreviewImageApi {
+    @Streaming
+    @GET suspend fun get(@Url url: String): Response<ResponseBody>
+}
+
+private suspend fun download(url: String, client: OkHttpClient): ResponseBody {
+    val api = retrofit(url.toHttpUrl().newBuilder().encodedPath("/").build(), client).create(PreviewImageApi::class.java)
+    return api.get(url).bodyOrThrow()
+}
+
+private suspend fun loadPreviewImage(preview: CourtPreview, client: OkHttpClient): Bitmap =
+    download(requireNotNull(preview.imageUrl), client).use { body ->
+        withContext(Dispatchers.IO) {
+            var sample = 1
+            while (maxOf(preview.width, preview.height) / sample > 2048) sample *= 2
+            BitmapFactory.decodeStream(body.byteStream(), null, BitmapFactory.Options().apply { inSampleSize = sample })
+                ?: throw IOException("Preview could not be decoded")
+        }
+    }
+
+private suspend fun mockFrame(cache: File, preview: CourtPreview, fps: Double, client: OkHttpClient): Bitmap =
+    download(preview.mediaUrl, client).use { body ->
+        withContext(Dispatchers.IO) {
+            if (fps <= 0 || !fps.isFinite()) throw ProtocolFailure()
+            val demo = File.createTempFile("bba-demo-", ".mp4", cache)
+            try {
+                demo.outputStream().use { body.byteStream().copyTo(it) }
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(demo.absolutePath)
+                    retriever.getFrameAtTime((preview.frame * 1_000_000.0 / fps).toLong(), MediaMetadataRetriever.OPTION_CLOSEST)
+                        ?: throw IOException("Mock frame unavailable")
+                } finally {
+                    retriever.release()
+                }
+            } finally {
+                demo.delete()
+            }
+        }
+    }

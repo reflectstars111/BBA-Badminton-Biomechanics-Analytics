@@ -11,14 +11,63 @@ data class ReplayReport(
     val rallies: List<Rally>,
     val evidence: List<Evidence>,
     val cards: List<CoachCard>,
+    val identityConfirmed: Boolean? = null,
+    val calibration: String? = null,
+    val analysisVideoUrl: String? = null,
+    val charts: List<ReportChart> = emptyList(),
+    val strokes: List<StrokeCount> = emptyList(),
+    val initiative: Initiative? = null,
+    val initiativeBySide: Map<String, Initiative> = emptyMap(),
+    val shuttleAvgPxS: Double? = null,
+    val title: String? = null,
+    val demoNotice: String? = null,
 )
 
-data class PlayerMetric(val side: String, val distance: Double?, val averageSpeed: Double?, val eligibility: String, val reason: String?)
-data class Rally(val id: String, val startMs: Long, val durationMs: Long)
+data class PlayerMetric(
+    val side: String, val distance: Double?, val averageSpeed: Double?, val eligibility: String, val reason: String?,
+    val maximumSpeed: Double? = null, val coverage: Double? = null,
+)
+
+data class Rally(
+    val id: String,
+    val startMs: Long,
+    val durationMs: Long,
+    val startFrame: Long? = null,
+    val endFrame: Long? = null,
+    val fps: Double? = null,
+    val events: List<Shot>? = null,
+    val phases: List<MotionPhase>? = null,
+    val estimatedSpeeds: List<EstimatedSpeed>? = null,
+)
+
+data class Shot(
+    val offsetMs: Long, val side: String?, val stroke: String?, val source: String, val level: String?,
+    val frame: Long? = null, val pressure: String? = null, val angles: Map<String, Double>? = null,
+)
+data class MotionPhase(val phase: String?, val side: String?, val startFrame: Long?, val endFrame: Long?)
+data class EstimatedSpeed(val frame: Long?, val side: String?, val kmh: Double?, val eligibility: String?)
 data class Evidence(val id: String, val rallyId: String, val eligibility: String, val events: List<Shot>)
-data class Shot(val offsetMs: Long, val side: String?, val stroke: String?, val source: String, val level: String?)
-data class CoachCard(val title: String, val detail: String, val drill: String, val evidenceIds: List<String>)
-data class CoachAnswer(val text: String, val sampleSize: Int, val evidence: List<Evidence>)
+data class CoachCard(
+    val title: String, val detail: String, val drill: String, val evidenceIds: List<String>,
+    val side: String? = null, val sampleSize: Int? = null, val eligibility: String? = null,
+    val tendencies: List<String> = emptyList(),
+)
+data class StrokeCount(val side: String?, val label: String?, val confirmed: Int, val pending: Int)
+data class Initiative(
+    val eligibility: String, val reason: String?, val pressure: Int?, val kept: Int?,
+    val even: Int?, val lost: Int?, val pending: Int?,
+)
+data class ReportChart(val name: String, val url: String?, val demoAsset: String? = null)
+data class CoachAnswer(
+    val text: String, val sampleSize: Int, val evidence: List<Evidence>,
+    val mode: String? = null, val revision: Int? = null,
+)
+
+internal fun answerEvidence(ids: List<String>, supplied: List<Evidence>, report: ReplayReport): List<Evidence> {
+    val inline = supplied.associateBy(Evidence::id)
+    val fallback = report.evidence.associateBy(Evidence::id)
+    return ids.distinct().mapNotNull { inline[it] ?: fallback[it] }
+}
 
 interface ReportRepository {
     val mediaClient: OkHttpClient
@@ -31,6 +80,7 @@ data class AppEnvironment(
     val exampleId: String? = null,
     val mockEndpoint: String? = null,
     val workflow: WorkflowRepository? = null,
+    val localReportExamples: Map<String, String> = emptyMap(),
 ) {
     val isMock: Boolean get() = exampleId != null
 }

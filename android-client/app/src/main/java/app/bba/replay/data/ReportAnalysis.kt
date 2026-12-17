@@ -1,0 +1,136 @@
+package app.bba.replay.data
+
+import app.bba.replay.player.ReplayWindow
+import app.bba.replay.player.resolveEvidence
+import app.bba.replay.player.sourceMs
+
+internal fun ReplayReport.availableSides(): List<String> = when (scope) {
+    "dual_side" -> listOf("near", "far")
+    "near_only" -> listOf("near")
+    "far_only" -> listOf("far")
+    else -> emptyList()
+}
+
+internal fun sideLabel(side: String?): String = when (side) {
+    "near" -> "近端"
+    "far" -> "远端"
+    else -> "端别待核"
+}
+
+internal fun scopeLabel(scope: String) = when (scope) {
+    "dual_side" -> "双端观测"
+    "near_only" -> "仅近端可用"
+    "far_only" -> "仅远端可用"
+    else -> "无可用球员观测"
+}
+
+internal fun sourceLabel(source: String) = when (source) {
+    "confirmed" -> "已确认"
+    "candidate" -> "候选"
+    else -> "待核"
+}
+
+internal fun eligibilityLabel(eligibility: String?) = when (eligibility) {
+    "eligible" -> "可用"
+    "not_eligible" -> "不可分析"
+    "experimental" -> "实验估计"
+    else -> "数据资格未知"
+}
+
+internal fun Rally.endMs(): Long? =
+    if (startMs >= 0 && durationMs > 0 && startMs <= Long.MAX_VALUE - durationMs) startMs + durationMs else null
+
+internal data class RallyStats(val count: Int, val totalMs: Long?, val averageMs: Long?, val longestMs: Long?)
+
+internal fun rallyStats(rallies: List<Rally>): RallyStats {
+    val valid = rallies.filter { it.endMs() != null }.map(Rally::durationMs)
+    val total = if (valid.size == rallies.size || valid.isNotEmpty()) {
+        valid.fold(0L) { sum, time ->
+            if (time > Long.MAX_VALUE - sum) return RallyStats(valid.size, null, null, valid.maxOrNull())
+            sum + time
+        }
+    } else null
+    return RallyStats(valid.size, total, if (valid.isEmpty()) null else total?.div(valid.size), valid.maxOrNull())
+}
+
+internal fun ReplayReport.eventsFor(rally: Rally): List<Shot> =
+    rally.events ?: evidence.asSequence().filter { it.rallyId == rally.id }.flatMap { it.events.asSequence() }
+        .distinctBy { it.frame ?: it.offsetMs }.sortedBy(Shot::offsetMs).toList()
+
+internal data class TimedEvent(val rallyId: String, val shot: Shot, val ms: Long)
+
+internal fun ReplayReport.timeline(rally: Rally): List<TimedEvent> =
+    eventsFor(rally).filter { scope == "dual_side" || it.side in availableSides() }.mapNotNull { event ->
+        sourceMs(rally.startMs, event.offsetMs, rally.durationMs)?.let { TimedEvent(rally.id, event, it) }
+    }.sortedBy(TimedEvent::ms)
+
+internal fun playingRally(rallies: List<Rally>, position: Long): Rally? =
+    rallies.lastOrNull { rally -> rally.endMs()?.let { position >= rally.startMs && position < it } == true }
+
+internal fun currentEvent(events: List<TimedEvent>, rallyId: String?, position: Long) =
+    events.lastOrNull { it.rallyId == rallyId && it.ms <= position }
+
+internal enum class TurnOutcome(val label: String) {
+    KEPT("仍主动"), EVEN("回均势"), LOST("转受压"),
+}
+
+internal fun initiativeFractions(value: Initiative): Map<TurnOutcome, Double>? {
+    val pressure = value.pressure?.takeIf { it > 0 } ?: return null
+    if (value.eligibility !in setOf("eligible", "experimental")) return null
+    val counts = listOf(value.kept, value.even, value.lost).map { it?.takeIf { n -> n >= 0 } ?: return null }
+    if (counts.sumOf(Int::toLong) != pressure.toLong()) return null
+    return TurnOutcome.entries.zip(counts.map { it.toDouble() / pressure }).toMap()
+}
+
+private val active = setOf("主动", "半主动")
+private val pressured = setOf("被动", "半被动")
+
+internal data class TurnEvidence(val side: String, val opener: String?, val outcome: TurnOutcome, val replay: ReplayWindow)
+
+internal fun ReplayReport.turnEvidence(): List<TurnEvidence> {
+    if (scope != "dual_side") return emptyList()
+    return evidence.mapNotNull { entry ->
+        if (entry.events.size != 3 || entry.eligibility !in setOf("eligible", "experimental")) return@mapNotNull null
+        val (first, reply, third) = entry.events
+        val side = first.side?.takeIf { it in availableSides() } ?: return@mapNotNull null
+        if (third.side != side || reply.side !in availableSides() || reply.side == side ||
+            first.level !in active || reply.level !in pressured ||
+            reply.stroke == "发球" || third.stroke == "发球"
+        ) return@mapNotNull null
+        val outcome = when (third.level) {
+            in active -> TurnOutcome.KEPT
+            in pressured -> TurnOutcome.LOST
+            "均势" -> TurnOutcome.EVEN
+            else -> return@mapNotNull null
+        }
+        val rally = rallies.firstOrNull { it.id == entry.rallyId } ?: return@mapNotNull null
+        val observed = rally.events?.sortedBy(Shot::offsetMs)
+        // The report pools turn windows and coaching clips. Check adjacency where full events are supplied.
+        if (observed != null) {
+            val index = observed.indexOfFirst { it.frame == first.frame && it.offsetMs == first.offsetMs }
+            if (index < 0 || index + 2 >= observed.size) return@mapNotNull null
+            val expected = entry.events.map { it.frame to it.offsetMs }
+            if (observed.subList(index, index + 3).map { it.frame to it.offsetMs } != expected) return@mapNotNull null
+        }
+        val replay = resolveEvidence(entry, rallies) ?: return@mapNotNull null
+        TurnEvidence(side, first.stroke, outcome, replay)
+    }.distinctBy { it.replay.id }
+}
+
+internal fun metricText(value: Double?, unit: String): String =
+    value?.takeIf(Double::isFinite)?.let { "${decimal(it)} $unit" } ?: "缺失"
+
+internal fun decimal(value: Double): String =
+    String.format(java.util.Locale.ROOT, "%.1f", value).removeSuffix(".0")
+
+internal fun percentage(fraction: Double): String = "${decimal(fraction * 100)}%"
+
+internal fun ReplayReport.canShowEvidence(entry: Evidence): Boolean =
+    scope == "dual_side" || (availableSides().isNotEmpty() && entry.events.all { it.side in availableSides() })
+
+internal fun ReplayReport.visibleCharts(): List<ReportChart> = when (scope) {
+    "dual_side" -> charts
+    "near_only" -> charts.filter { "near" in it.name.split('_') }
+    "far_only" -> charts.filter { "far" in it.name.split('_') }
+    else -> emptyList()
+}

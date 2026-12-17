@@ -1,0 +1,203 @@
+package app.bba.replay.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import app.bba.replay.data.*
+import app.bba.replay.player.clockText
+import okhttp3.OkHttpClient
+
+internal val FarColor = Color(0xFF79DBDA)
+internal fun sideColor(side: String?) = if (side == "far") FarColor else Lime
+
+@Composable
+internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: OkHttpClient) {
+    var detail by remember { mutableStateOf<String?>(null) }
+    val sides = report.availableSides()
+    val activePlayers = remember(report) { report.players.filter { it.side in sides } }
+    val stats = remember(report) { rallyStats(report.rallies) }
+    val validRallies = remember(report) { report.rallies.filter { it.endMs() != null }.sortedBy(Rally::startMs) }
+    val visibleCharts = remember(report) { report.visibleCharts() }
+    var chart by remember { mutableStateOf<ReportChart?>(null) }
+
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+        item("summary") {
+            Card {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("比赛基础信息", style = MaterialTheme.typography.titleLarge)
+                    Text(scopeLabel(report.scope), color = Lime)
+                    Text("原片 ${duration?.let(::clockText) ?: "时长待加载"}  ·  有效回合 ${stats.count}")
+                    Text("回合总时长 ${stats.totalMs?.let(::clockText) ?: "缺失"}")
+                    Text("平均 ${stats.averageMs?.let(::clockText) ?: "缺失"}  ·  最长 ${stats.longestMs?.let(::clockText) ?: "缺失"}",
+                        color = Muted)
+                    if (report.calibration == "validated") Text("场地标定已验证", color = Muted)
+                    if (report.identityConfirmed == false) Text("选手按场地端显示 · 身份未确认", color = Muted)
+                }
+            }
+        }
+        item("movement") {
+            SectionTitle("球员移动")
+            if (activePlayers.isEmpty()) {
+                MessageCard(report.players.mapNotNull(PlayerMetric::reason).distinct().joinToString("；")
+                    .ifBlank { "暂无可用球员移动数据。" })
+            } else {
+                activePlayers.forEach { player ->
+                    val note = player.reason?.let { " · $it" }.orEmpty()
+                    Text("${sideLabel(player.side)} · ${eligibilityLabel(player.eligibility)}$note", color = sideColor(player.side))
+                }
+                MovementMetric("移动距离", "m", activePlayers, PlayerMetric::distance) { detail = it }
+                MovementMetric("平均速度", "m/s", activePlayers, PlayerMetric::averageSpeed) { detail = it }
+                MovementMetric("最高速度", "m/s", activePlayers, PlayerMetric::maximumSpeed) { detail = it }
+                MovementMetric("追踪覆盖率", "%", activePlayers, PlayerMetric::coverage, fraction = true) { detail = it }
+            }
+        }
+        item("strokes") { StrokeChart(report, onDetail = { detail = it }) }
+        item("duration") {
+            SectionTitle("回合时长趋势")
+            if (validRallies.isEmpty()) Text("暂无可用回合时长。", color = Muted)
+            else LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(validRallies, key = { _, rally -> rally.id }) { index, rally ->
+                    val fraction = rally.durationMs.toDouble() / (stats.longestMs ?: rally.durationMs)
+                    OutlinedCard(onClick = { detail = "第 ${index + 1} 回合\n${clockText(rally.startMs)} – ${clockText(requireNotNull(rally.endMs()))}\n时长 ${clockText(rally.durationMs)}" }) {
+                        Column(Modifier.padding(9.dp).width(80.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.fillMaxWidth().height(54.dp), contentAlignment = androidx.compose.ui.Alignment.BottomCenter) {
+                                Canvas(Modifier.width(28.dp).fillMaxHeight(fraction.toFloat())) { drawRect(FarColor) }
+                            }
+                            Text("第 ${index + 1} 回合", style = MaterialTheme.typography.labelMedium)
+                            Text(clockText(rally.durationMs), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        }
+        item("shuttle") {
+            SectionTitle("羽毛球与动作")
+            Text("羽毛球画面平均速度 ${metricText(report.shuttleAvgPxS, "px/s")}")
+            val speedCount = report.rallies.sumOf { rally -> rally.estimatedSpeeds.orEmpty().count {
+                it.kmh?.isFinite() == true && it.eligibility != "not_eligible" && it.side in sides
+            } }
+            val angles = report.rallies.any { rally -> report.eventsFor(rally).any {
+                !it.angles.isNullOrEmpty() && it.side in sides
+            } }
+            val phases = report.rallies.any { rally -> rally.phases.orEmpty().any { it.side in sides } }
+            if (speedCount > 0) Text("实验离拍速度共 $speedCount 条 · km/h · 在回合详情查看", color = Muted)
+            if (angles || phases) Text("二维关节角度与动作阶段见可用回合详情。", color = Muted)
+        }
+        item("charts") {
+            SectionTitle("运动图表")
+            if (visibleCharts.isEmpty()) Text("当前分析范围暂无运动图表。", color = Muted)
+            else {
+                Text("按球场方向解读近端与远端。点击图表可放大和缩放。", color = Muted)
+                visibleCharts.forEach { item ->
+                    OutlinedButton({ chart = item }, Modifier.fillMaxWidth()) { Text(chartTitle(item.name)) }
+                }
+            }
+        }
+    }
+    detail?.let { value ->
+        AlertDialog(onDismissRequest = { detail = null }, title = { Text("统计明细") },
+            text = { Text(value) }, confirmButton = { TextButton({ detail = null }) { Text("关闭") } })
+    }
+    chart?.let { ReportChartDialog(it, mediaClient) { chart = null } }
+}
+
+@Composable
+private fun MovementMetric(
+    label: String, unit: String, players: List<PlayerMetric>, value: (PlayerMetric) -> Double?,
+    fraction: Boolean = false, onDetail: (String) -> Unit,
+) {
+    val values = players.map { player ->
+        value(player)?.takeIf { it.isFinite() && it >= 0 && (!fraction || it <= 1) && player.eligibility != "not_eligible" }
+    }
+    val largest = if (fraction) 1.0 else values.filterNotNull().maxOrNull() ?: 0.0
+    Text("$label · $unit", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.titleSmall)
+    players.zip(values).forEach { (player, measured) ->
+        val formatted = when {
+            player.eligibility == "not_eligible" -> "不可分析"
+            measured == null -> "缺失"
+            fraction -> percentage(measured)
+            else -> metricText(measured, unit)
+        }
+        StatBar(sideLabel(player.side), formatted, measured?.let { if (largest > 0) it / largest else 0.0 },
+            sideColor(player.side)) {
+            onDetail("$label · ${sideLabel(player.side)}\n$formatted" + (player.reason?.let { "\n$it" }.orEmpty()))
+        }
+    }
+}
+
+@Composable
+private fun StrokeChart(report: ReplayReport, onDetail: (String) -> Unit) {
+    val sides = report.availableSides()
+    var selection by rememberSaveable { mutableStateOf("all") }
+    var percentages by rememberSaveable { mutableStateOf(false) }
+    val known = report.strokes.filter { it.side in sides || (sides.size == 2 && it.side == null) }
+    SectionTitle("球种分布")
+    if (known.isEmpty()) {
+        Text("暂无可用球种统计。", color = Muted)
+        return
+    }
+
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (sides.size > 1) FilterChip(selection == "all", { selection = "all" }, label = { Text("双端合计") })
+        sides.forEach { side ->
+            FilterChip(selection == side || sides.size == 1, { selection = side }, label = { Text(sideLabel(side)) })
+        }
+        FilterChip(percentages, { percentages = !percentages }, label = { Text(if (percentages) "显示占比" else "显示次数") })
+    }
+    val groups = known.filter { it.side == selection || selection !in sides }.groupBy { it.label ?: "待核" }
+        .map { (stroke, counts) ->
+            Triple(stroke, counts.sumOf { it.confirmed.toLong() }, counts.sumOf { it.pending.toLong() })
+        }.sortedByDescending { it.second + it.third }
+    val confirmed = groups.sumOf { it.second }
+    val pending = groups.sumOf { it.third }
+    val max = groups.maxOfOrNull { maxOf(it.second, it.third) }?.takeIf { it > 0 } ?: 1
+    Text("已确认 $confirmed · 候选与待核 $pending", color = Muted)
+    if (groups.isEmpty()) Text("此场地端暂无球种统计。", color = Muted)
+
+    groups.forEach { (stroke, yes, wait) ->
+        Text(stroke, Modifier.padding(top = 9.dp), style = MaterialTheme.typography.titleMedium)
+        listOf(Triple("已确认", yes, confirmed), Triple("候选与待核", wait, pending)).forEachIndexed { index, (label, count, denominator) ->
+            val portion = if (denominator > 0) count.toDouble() / denominator else null
+            val amount = if (percentages) portion?.let(::percentage) ?: "无可用占比" else "$count 次"
+            StatBar(label, amount, if (percentages) portion else count.toDouble() / max,
+                if (index == 0) Lime else FarColor) {
+                onDetail("$stroke · $label\n$count 次 / $denominator 次\n" +
+                    (portion?.let(::percentage) ?: "无可用占比"))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SectionTitle(text: String) =
+    Text(text, Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.titleLarge)
+
+@Composable
+internal fun StatBar(label: String, value: String, fraction: Double?, color: Color, onClick: () -> Unit) {
+    val rail = MaterialTheme.colorScheme.surfaceContainerHigh
+    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
+        .padding(vertical = 5.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+            Text(value, style = MaterialTheme.typography.bodySmall)
+        }
+        if (fraction != null) Canvas(Modifier.fillMaxWidth().padding(top = 4.dp).height(5.dp)) {
+            drawRect(rail)
+            drawRect(color, size = Size(size.width * fraction.coerceIn(0.0, 1.0).toFloat(), size.height))
+        }
+    }
+}

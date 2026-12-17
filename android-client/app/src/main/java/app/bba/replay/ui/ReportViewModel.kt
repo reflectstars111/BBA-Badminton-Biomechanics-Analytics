@@ -2,10 +2,7 @@ package app.bba.replay.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import app.bba.replay.data.CoachAnswer
-import app.bba.replay.data.ReplayReport
-import app.bba.replay.data.ReportRepository
-import app.bba.replay.data.failureText
+import app.bba.replay.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,33 +12,44 @@ import kotlinx.coroutines.launch
 
 internal const val DROP_QUESTION = "吊球后为什么转为被动？"
 internal const val TRAINING_QUESTION = "这场比赛怎么练？"
+internal const val TURN_QUESTION = "这场比赛的攻防转折表现如何？"
+
+internal data class CoachTurn(
+    val id: Long, val side: String, val question: String,
+    val waiting: Boolean = true, val answer: CoachAnswer? = null, val error: String? = null,
+)
 
 internal data class ReportState(
     val report: ReplayReport? = null,
     val loading: Boolean = true,
     val error: String? = null,
-    val question: String? = null,
-    val asking: Boolean = false,
-    val answer: CoachAnswer? = null,
-    val answerError: String? = null,
+    val turns: List<CoachTurn> = emptyList(),
 )
 
 internal class ReportViewModel(private val id: String, private val repository: ReportRepository) : ViewModel() {
     private val mutable = MutableStateFlow(ReportState())
     val state = mutable.asStateFlow()
     private var loadJob: Job? = null
-    private var questionJob: Job? = null
+    private var activeQuestion: Job? = null
+    private var nextTurn = 0L
 
     init { refresh() }
 
     fun refresh() {
         if (loadJob?.isActive == true) return
-        questionJob?.cancel()
-        mutable.update { ReportState(report = it.report) }
+        activeQuestion?.cancel()
+        mutable.update { current ->
+            current.copy(loading = true, error = null, turns = current.turns.map {
+                if (it.waiting) it.copy(waiting = false, error = "已取消，可重新发送。") else it
+            })
+        }
         loadJob = viewModelScope.launch {
             try {
                 val report = repository.report(id)
-                mutable.value = ReportState(report = report, loading = false)
+                mutable.update {
+                    it.copy(report = report, loading = false,
+                        turns = it.turns.takeIf { _ -> it.report?.revision == report.revision }.orEmpty())
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -50,22 +58,44 @@ internal class ReportViewModel(private val id: String, private val repository: R
         }
     }
 
-    fun ask(query: String) {
+    fun ask(side: String, query: String) {
+        val text = query.trim()
+        if (!validQuestion(text)) return
+        send(CoachTurn(++nextTurn, side, text), retry = false)
+    }
+
+    fun retry(turn: CoachTurn) = send(turn.copy(waiting = true, answer = null, error = null), retry = true)
+
+    fun changeSide() {
+        activeQuestion?.cancel()
+        mutable.update { current ->
+            current.copy(turns = current.turns.map {
+                if (it.waiting) it.copy(waiting = false, error = "已切换场地端，可重新发送。") else it
+            })
+        }
+    }
+
+    private fun send(turn: CoachTurn, retry: Boolean) {
         val current = mutable.value
         val report = current.report ?: return
-        if (current.loading) return
-        questionJob?.cancel()
-        mutable.update { it.copy(question = query, asking = true, answer = null, answerError = null) }
-        questionJob = viewModelScope.launch {
-            try {
-                val side = if (report.scope == "far_only") "far" else "near"
-                val answer = repository.ask(report, side, query)
-                mutable.update { it.copy(asking = false, answer = answer) }
+        if (current.loading || current.turns.any(CoachTurn::waiting) || turn.side !in report.availableSides()) return
+        mutable.update { state ->
+            state.copy(turns = if (retry) state.turns.map { if (it.id == turn.id) turn else it } else state.turns + turn)
+        }
+        activeQuestion = viewModelScope.launch {
+            val result = try {
+                turn.copy(waiting = false, answer = repository.ask(report, turn.side, turn.question))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                mutable.update { it.copy(asking = false, answerError = failureText(error)) }
+                turn.copy(waiting = false, error = failureText(error))
+            }
+            mutable.update { state ->
+                if (state.report?.revision != report.revision) state else
+                    state.copy(turns = state.turns.map { if (it.id == turn.id && it.waiting) result else it })
             }
         }
     }
 }
+
+internal fun validQuestion(text: String) = text.codePointCount(0, text.length) in 1..500

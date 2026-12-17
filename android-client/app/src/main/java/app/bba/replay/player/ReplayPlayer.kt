@@ -34,7 +34,31 @@ import kotlinx.coroutines.delay
 import okhttp3.OkHttpClient
 import java.util.Locale
 
-internal class ReplaySession(val player: ExoPlayer) {
+internal enum class VideoTrack { SOURCE, ANALYSIS }
+
+internal data class ReplayBookmark(
+    val track: VideoTrack = VideoTrack.SOURCE,
+    val sourceMs: Long = 0,
+    val analysisMs: Long = 0,
+    val speed: Float = 1f,
+)
+
+internal val replaySpeeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f)
+
+internal class ReplaySession(
+    val player: ExoPlayer,
+    private val sourceUrl: String,
+    private val analysisUrl: String?,
+    restored: ReplayBookmark,
+) {
+    var track by mutableStateOf(restored.track.takeIf { analysisUrl != null } ?: VideoTrack.SOURCE)
+        private set
+    var sourceDuration by mutableStateOf<Long?>(null)
+        private set
+    private var sourceBookmark by mutableLongStateOf(restored.sourceMs)
+    private var analysisBookmark = restored.analysisMs
+    val sourcePosition: Long get() = if (track == VideoTrack.SOURCE) position else sourceBookmark
+    val hasAnalysis: Boolean get() = analysisUrl != null
     var position by mutableLongStateOf(0L)
         private set
     var duration by mutableLongStateOf(C.TIME_UNSET)
@@ -49,7 +73,7 @@ internal class ReplaySession(val player: ExoPlayer) {
         private set
     var failed by mutableStateOf(false)
         private set
-    var speed by mutableFloatStateOf(1f)
+    var speed by mutableFloatStateOf(restored.speed)
         private set
     private var stopAt: Long? = null
 
@@ -65,6 +89,7 @@ internal class ReplaySession(val player: ExoPlayer) {
     fun sync() {
         position = player.currentPosition.coerceAtLeast(0)
         duration = player.duration
+        if (track == VideoTrack.SOURCE && duration > 0) sourceDuration = duration
         buffering = player.playbackState == Player.STATE_BUFFERING
         isPlaying = player.isPlaying
         hasPlaybackIntent = player.playWhenReady && player.playbackState != Player.STATE_ENDED
@@ -73,7 +98,8 @@ internal class ReplaySession(val player: ExoPlayer) {
     fun tick() {
         sync()
         val end = stopAt ?: return
-        if (position >= end || player.playbackState == Player.STATE_ENDED) seekPaused(end)
+        if (duration > 0 && end >= duration) pause()
+        else if (position >= end || player.playbackState == Player.STATE_ENDED) seekPaused(end)
     }
 
     fun pause() {
@@ -88,11 +114,62 @@ internal class ReplaySession(val player: ExoPlayer) {
         sync()
     }
 
-    fun playWindow(window: ReplayWindow) {
-        seekPaused(window.preRollMs)
+    fun prepareInitial() {
+        selectMedia(track, if (track == VideoTrack.SOURCE) sourceBookmark else analysisBookmark)
+        player.setPlaybackSpeed(speed)
+    }
+
+    fun selectTrack(target: VideoTrack) {
+        if (track == target || (target == VideoTrack.ANALYSIS && analysisUrl == null)) return
+        saveCurrentTrack()
+        selectMedia(target, if (target == VideoTrack.SOURCE) sourceBookmark else analysisBookmark)
+    }
+
+    fun seekSource(target: Long) {
+        if (!canSeekSource(target)) return
+        if (track == VideoTrack.SOURCE) seekPaused(target) else {
+            saveCurrentTrack()
+            selectMedia(VideoTrack.SOURCE, target)
+        }
+    }
+
+    fun playSourceWindow(window: ReplayWindow) {
+        if (!canSeekSource(window.endMs)) return
+        if (window.shots.size == 1) {
+            seekSource(window.endMs)
+            return
+        }
+        seekSource(window.preRollMs)
         stopAt = window.endMs
         player.play()
         sync()
+    }
+
+    fun canSeekSource(target: Long): Boolean =
+        target >= 0 && (sourceDuration?.let { target < it } ?: true) &&
+            (track != VideoTrack.SOURCE || !failed)
+
+    fun bookmark(): ReplayBookmark {
+        saveCurrentTrack()
+        return ReplayBookmark(track, sourceBookmark, analysisBookmark, speed)
+    }
+
+    private fun saveCurrentTrack() {
+        val current = player.currentPosition.coerceAtLeast(0)
+        if (track == VideoTrack.SOURCE) sourceBookmark = current else analysisBookmark = current
+    }
+
+    private fun selectMedia(target: VideoTrack, start: Long) {
+        val url = if (target == VideoTrack.SOURCE) sourceUrl else requireNotNull(analysisUrl)
+        pause()
+        track = target
+        position = start
+        duration = C.TIME_UNSET
+        videoRendered = false
+        failed = false
+        buffering = true
+        player.setMediaItem(MediaItem.fromUri(url), start)
+        player.prepare()
     }
 
     fun togglePlayback() {
@@ -105,8 +182,8 @@ internal class ReplaySession(val player: ExoPlayer) {
         }
     }
 
-    fun changeSpeed() {
-        speed = when (speed) { 1f -> .5f; .5f -> 1.5f; else -> 1f }
+    fun changeSpeed(value: Float) {
+        speed = value
         player.setPlaybackSpeed(speed)
     }
 
@@ -120,21 +197,24 @@ internal class ReplaySession(val player: ExoPlayer) {
 @OptIn(UnstableApi::class)
 @Composable
 internal fun rememberReplaySession(
-    url: String,
+    sourceUrl: String,
+    analysisUrl: String?,
     client: OkHttpClient,
-    restoredPosition: Long,
-    onSave: (Long) -> Unit,
+    restored: ReplayBookmark,
+    onSave: (ReplayBookmark) -> Unit,
 ): ReplaySession {
     val context = LocalContext.current.applicationContext
     val owner = LocalLifecycleOwner.current
     val save by rememberUpdatedState(onSave)
-    val session = remember(context, url, client) { ReplaySession(createPlayer(context, client)) }
+    val session = remember(context, sourceUrl, analysisUrl, client) {
+        ReplaySession(createPlayer(context, client), sourceUrl, analysisUrl, restored)
+    }
 
     DisposableEffect(session, owner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 session.pause()
-                save(session.position)
+                save(session.bookmark())
             }
         }
         owner.lifecycle.addObserver(observer)
@@ -144,10 +224,9 @@ internal fun rememberReplaySession(
     DisposableEffect(session) {
         val player = session.player
         player.addListener(session.listener)
-        player.setMediaItem(MediaItem.fromUri(url), restoredPosition)
-        player.prepare()
+        session.prepareInitial()
         onDispose {
-            save(player.currentPosition.coerceAtLeast(0))
+            save(session.bookmark())
             player.removeListener(session.listener)
             player.release()
         }
@@ -171,7 +250,14 @@ private fun createPlayer(context: Context, client: OkHttpClient): ExoPlayer =
 
 @OptIn(UnstableApi::class)
 @Composable
-internal fun ReplayPlayer(session: ReplaySession, fullscreen: Boolean, onFullscreen: () -> Unit) {
+internal fun ReplayPlayer(
+    session: ReplaySession,
+    fullscreen: Boolean,
+    previous: (() -> Unit)? = null,
+    next: (() -> Unit)? = null,
+    onFullscreen: () -> Unit,
+) {
+    var showSpeeds by remember { mutableStateOf(false) }
     var drag by remember(session) { mutableStateOf<Float?>(null) }
     val duration = session.duration
     Column(Modifier.fillMaxWidth().background(ComposeColor(0xFF101A16))) {
@@ -214,16 +300,40 @@ internal fun ReplayPlayer(session: ReplaySession, fullscreen: Boolean, onFullscr
                 enabled = !session.failed,
             )
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(clockText(drag?.toLong() ?: session.position),
+                modifier = Modifier.testTag("video-position"),
+                style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+            Text(if (duration > 0) "/ ${clockText(duration)}" else "/ —",
+                style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             TextButton(session::togglePlayback, enabled = !session.failed && duration > 0) {
                 Text(if (session.hasPlaybackIntent) "暂停" else "播放")
             }
-            Text(clockText(drag?.toLong() ?: session.position),
-                modifier = Modifier.weight(1f).testTag("video-position"),
-                style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace, maxLines = 1)
-            TextButton(session::changeSpeed, enabled = duration > 0 && !session.failed) { Text("${session.speed}×") }
-            TextButton(onFullscreen) { Text(if (fullscreen) "退出全屏" else "全屏") }
+            TextButton(onClick = { previous?.invoke() }, enabled = previous != null,
+                contentPadding = PaddingValues(horizontal = 5.dp)) { Text("上一拍") }
+            TextButton(onClick = { next?.invoke() }, enabled = next != null,
+                contentPadding = PaddingValues(horizontal = 5.dp)) { Text("下一拍") }
+            Spacer(Modifier.weight(1f))
+            Box {
+                TextButton({ showSpeeds = true }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                    Text("${session.speed}×")
+                }
+                DropdownMenu(showSpeeds, { showSpeeds = false }) {
+                    replaySpeeds.forEach { value ->
+                        DropdownMenuItem(
+                            text = { Text("${value}×" + if (value == session.speed) " · 当前" else "") },
+                            onClick = { session.changeSpeed(value); showSpeeds = false },
+                        )
+                    }
+                }
+            }
+            TextButton(onFullscreen, contentPadding = PaddingValues(horizontal = 5.dp)) {
+                Text(if (fullscreen) "退出全屏" else "全屏")
+            }
         }
     }
 }

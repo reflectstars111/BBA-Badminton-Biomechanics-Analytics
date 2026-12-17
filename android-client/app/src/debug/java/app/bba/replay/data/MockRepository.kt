@@ -23,8 +23,9 @@ class MockRepository(private val base: HttpUrl) : ReportRepository {
         val dto = api.report(id).bodyOrThrow()
         if (dto.id != id || dto.revision < 1) throw ProtocolFailure()
         return ReplayReport(dto.id, dto.revision, dto.scope, mediaUrl(base, dto.media),
-            dto.players.map(PlayerDto::model), dto.rallies.map(RallyClockDto::model),
-            dto.evidence.map(EvidenceDto::model), dto.cards.map(CardDto::model))
+            dto.players.map(PlayerDto::model), dto.rallies.map(RallyDto::model),
+            dto.evidence.map(EvidenceDto::model), dto.cards.map(CardDto::model), dto.identityConfirmed,
+            dto.calibration, strokes = dto.strokes, initiative = dto.initiative)
     }
 
     override suspend fun ask(report: ReplayReport, side: String, query: String): CoachAnswer {
@@ -49,7 +50,11 @@ internal data class MockReport(
     val scope: String,
     @param:Json(name = "media_url") val media: String,
     val players: List<PlayerDto>,
-    val rallies: List<RallyClockDto>,
+    @param:Json(name = "identity_confirmed") val identityConfirmed: Boolean? = null,
+    val calibration: String? = null,
+    val strokes: List<StrokeCount> = emptyList(),
+    val initiative: Initiative? = null,
+    val rallies: List<RallyDto>,
     val evidence: List<EvidenceDto>,
     @param:Json(name = "coach_cards") val cards: List<CardDto>,
 )

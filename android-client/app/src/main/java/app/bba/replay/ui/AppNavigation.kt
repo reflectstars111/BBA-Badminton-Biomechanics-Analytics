@@ -87,6 +87,9 @@ internal fun AppNavigation(
             composable("matches") {
                 MatchesScreen(
                     openExample = environment.exampleId?.let { id -> { nav.navigate("report/${Uri.encode(id)}") } },
+                    localExamples = environment.localReportExamples.map { (id, title) ->
+                        title to { nav.navigate("report/${Uri.encode(id)}") }
+                    },
                     newAnalysis = {
                         draft = AnalysisDraft()
                         if (!environment.isMock) refreshHealth()
@@ -142,7 +145,12 @@ internal fun MockLabel(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun MatchesScreen(openExample: (() -> Unit)?, newAnalysis: () -> Unit, history: @Composable () -> Unit) {
+private fun MatchesScreen(
+    openExample: (() -> Unit)?,
+    localExamples: List<Pair<String, () -> Unit>>,
+    newAnalysis: () -> Unit,
+    history: @Composable () -> Unit,
+) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -172,6 +180,9 @@ private fun MatchesScreen(openExample: (() -> Unit)?, newAnalysis: () -> Unit, h
                 Text("单打示例报告", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text("播放比赛原片，跟随教练回看吊球后的连续三拍。", color = Muted)
                 Button(openExample, modifier = Modifier.fillMaxWidth()) { Text("查看示例报告") }
+                localExamples.forEach { (title, open) ->
+                    OutlinedButton(open, Modifier.fillMaxWidth()) { Text(title) }
+                }
             }
         }
         history()

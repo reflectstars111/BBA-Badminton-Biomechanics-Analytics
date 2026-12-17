@@ -15,21 +15,10 @@ class RealReportRepository internal constructor(private val connection: RealConn
     override val mediaClient get() = connection.media
     private val api = retrofit(base, connection.api).create(RealReportApi::class.java)
 
-    override suspend fun report(id: String): ReplayReport {
-        val dto = api.report(id).bodyOrThrow()
-        if (dto.id != id || dto.revision < 1) throw ProtocolFailure()
-        return ReplayReport(dto.id, dto.revision, dto.scope, mediaUrl(base, dto.media),
-            dto.players.map(PlayerDto::model), dto.rallies.map { Rally(it.id, it.startMs, it.durationMs) },
-            dto.evidence.map(EvidenceDto::model), dto.cards.map(CardDto::model))
-    }
+    override suspend fun report(id: String): ReplayReport = api.report(id).bodyOrThrow().model(base, id)
 
-    override suspend fun ask(report: ReplayReport, side: String, query: String): CoachAnswer {
-        val dto = api.ask(report.id, QuestionBody(side, query)).bodyOrThrow()
-        if (dto.revision != report.revision) throw RevisionFailure()
-        if (dto.mode == "mock" || dto.sampleSize < 0) throw ProtocolFailure()
-        val lookup = (report.evidence + dto.evidence.map(EvidenceDto::model)).associateBy(Evidence::id)
-        return CoachAnswer(dto.answer, dto.sampleSize, dto.evidenceIds.distinct().mapNotNull(lookup::get))
-    }
+    override suspend fun ask(report: ReplayReport, side: String, query: String): CoachAnswer =
+        api.ask(report.id, QuestionBody(side, query)).bodyOrThrow().model(report)
 }
 
 internal interface RealReportApi {
@@ -44,20 +33,31 @@ internal data class RealReport(
     val revision: Int,
     val scope: String,
     @param:Json(name = "identity_confirmed") val identityConfirmed: Boolean,
+    val calibration: String,
     @param:Json(name = "media_url") val media: String,
     @param:Json(name = "analysis_video_url") val analysisVideo: String?,
     val charts: Map<String, String>,
     val players: List<PlayerDto>,
-    val rallies: List<RealRally>,
+    val strokes: List<StrokeCount>,
+    val initiative: Initiative,
+    @param:Json(name = "initiative_by_side") val initiativeBySide: Map<String, Initiative>,
+    @param:Json(name = "shuttle_avg_px_s") val shuttleAvgPxS: Double?,
+    val rallies: List<RallyDto>,
     val evidence: List<EvidenceDto>,
     @param:Json(name = "coach_cards") val cards: List<CardDto>,
-)
-internal data class RealRally(
-    @param:Json(name = "rally_id") val id: String,
-    @param:Json(name = "source_start_ms") val startMs: Long,
-    @param:Json(name = "duration_ms") val durationMs: Long,
-    val events: List<EventClockDto>,
-)
+) {
+    fun model(base: HttpUrl, expectedId: String): ReplayReport {
+        if (id != expectedId || revision < 1) throw ProtocolFailure()
+        return ReplayReport(
+            id, revision, scope, mediaUrl(base, media), players.map(PlayerDto::model), rallies.map(RallyDto::model),
+            evidence.map(EvidenceDto::model), cards.map(CardDto::model), identityConfirmed, calibration,
+            analysisVideo?.let { optionalMedia(base, it) },
+            charts.map { (name, url) -> ReportChart(name, optionalMedia(base, url)) },
+            strokes, initiative, initiativeBySide, shuttleAvgPxS,
+        )
+    }
+}
+
 internal data class RealAnswer(
     val answer: String,
     val mode: String,
@@ -65,4 +65,13 @@ internal data class RealAnswer(
     val revision: Int,
     @param:Json(name = "evidence_ids") val evidenceIds: List<String>,
     val evidence: List<EvidenceDto>,
-)
+) {
+    fun model(report: ReplayReport): CoachAnswer {
+        if (revision != report.revision) throw RevisionFailure()
+        if (mode == "mock" || sampleSize < 0) throw ProtocolFailure()
+        return CoachAnswer(answer, sampleSize, answerEvidence(evidenceIds, evidence.map(EvidenceDto::model), report), mode, revision)
+    }
+}
+
+private fun optionalMedia(base: HttpUrl, path: String): String? =
+    try { mediaUrl(base, path) } catch (_: ProtocolFailure) { null }

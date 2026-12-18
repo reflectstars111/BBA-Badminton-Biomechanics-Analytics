@@ -1,5 +1,7 @@
 # BBA 手机端服务 v1
 
+Android 0.4.0 联调请先读[新版教练、回放、图表和回合质量说明](android-integration.md)。[电脑端验证脚本](check_api.py)覆盖两个账号的媒体隔离和双向时间定位。
+
 客户端连接 FastAPI。API 校验账号与资源归属，接收视频并生成标定预览，任务和报告写入本机 SQLite。独立 worker 领取任务，调用与 WebUI 相同的 `submit_web_analysis`、`CoachSession` 和技战术模块。停止手机 App 或重启 API 不会取消正在运行的 worker。
 
 [OpenAPI JSON](openapi.json) 可导入客户端生成器。开发环境默认使用 [Swagger UI](http://127.0.0.1:8788/docs) 和 [实时接口定义](http://127.0.0.1:8788/openapi.json)。[原有模拟器](../../tools/mobile_mock.py) 仍在 8787 提供固定样例，不接收视频、不验证账号。真实服务用 8788。
@@ -79,7 +81,9 @@ queued、running 继续轮询。success、partial 显示可用报告。双端观
 | BBA_MAX_UPLOAD_MB | 2048 MiB，代理限制应留出 multipart 头空间。 |
 | BBA_RETENTION_DAYS | 30 天。按上传时间或最新关联任务更新时间计算，worker 启动及运行间隙每小时检查，跳过未完成任务。 |
 | BBA_SHUTTLE_BACKEND | default 使用原管线，已装对应权重时可用 wfbarnet。 |
-| BBA_COACH_AI | 0，使用结构化检索。设为 1 允许本地模型辅助选择检索工具，配置参见[教练工作台](../../badmintondataprocess/docs/coach_workspace.md)。 |
+| BBA_COACH_AI | 默认 0。设为 1 时，手机端先检索报告证据，再由本机 Qwen 生成训练建议。无证据或不可用时保留检索结果。 |
+| BBA_COACH_SOCKET | API 与教练进程共用的 Unix socket 绝对路径。请设在权限 0700 的私有目录内。 |
+| BBA_COACH_MODEL_DIR | 仅教练进程使用，指向 Qwen2.5-VL-3B-Instruct 权重目录。 |
 
 密码使用独立盐和 scrypt。上传文件名由服务端生成，业务层按账号查询登记过的媒体对象。设计参考 [OWASP 密码存储指南](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)、[文件上传指南](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html) 和 [Starlette 文件响应](https://www.starlette.io/responses/#fileresponse)。
 

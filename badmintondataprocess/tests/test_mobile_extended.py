@@ -64,6 +64,7 @@ def test_inference_uses_scoped_facts_and_preserves_references(monkeypatch):
     report = dict(coach_cards=[], media_url="private", evidence=[])
     def generate(request):
         assert "private" not in str(request) and request["sequences"][0][0]["stroke"] == "吊球"
+        assert request["sequences"][0][0]["role"] == "本方"
         return "如果对方回放网前，先上网抢高点再回中。", "test"
     monkeypatch.setattr(coach, "_generate", generate)
     coach.expand(result, report, question)

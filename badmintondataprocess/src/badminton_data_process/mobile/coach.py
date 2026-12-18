@@ -30,13 +30,20 @@ def expand(result, report, question):
         result["fallback_reason"] = "busy"
         return
     try:
-        sequences = [[{key: event.get(key) for key in ("side", "stroke", "source", "pressure", "level")}
-                      for event in item["events"][:5]] for item in evidence]
+        sequences = []
+        for item in evidence:
+            events = []
+            for event in item["events"][:5]:
+                hitter = event.get("side")
+                role = ("本方" if hitter == side else "对手") if hitter else "未确认"
+                events.append(dict(role=role, stroke=event.get("stroke"), source=event.get("source"),
+                                   pressure=event.get("pressure"), level=event.get("level")))
+            sequences.append(events)
         payload = dict(query=question.query, side=side, sequences=sequences,
                        observation=result["answer"][:500], drill=card["drill"][:180] if card else "")
         text, model = _generate(payload)
         if (not isinstance(model, str) or not 10 <= len(text) <= 280 or
-                re.search(r"[0-9%％]|https?://|<[^>]*>|比分|胜率|必胜|必然|候选球种", text)):
+                re.search(r"[0-9%％]|https?://|<[^>]*>|比分|胜率|必胜|必然|候选球种|(?:对手|对方)(?:在|的)?高点.{0,14}抢攻", text)):
             result["fallback_reason"] = "invalid_output"
             return
         if not result["evidence"]:

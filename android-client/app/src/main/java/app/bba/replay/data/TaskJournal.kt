@@ -23,27 +23,66 @@ internal interface SubmissionStorage {
     suspend fun clear()
 }
 
-internal class TaskJournal(context: Context, owner: String) : SubmissionStorage {
+internal class AccountData {
+    private var discarded = false
+
+    @Synchronized fun <T> access(block: () -> T): T {
+        if (discarded) throw CancellationException("Account data discarded")
+        return block()
+    }
+
+    @Synchronized fun discard() { discarded = true }
+}
+
+internal class AccountFiles(context: Context, owner: String, val access: AccountData = AccountData()) {
+    private val key = localKey(owner)
+    val journal = TaskJournal(context, owner, access)
+    private val cache = File(context.cacheDir, "account-$key")
+
+    fun temporaryUpload() = access.access {
+        if (!cache.isDirectory && !cache.mkdirs()) throw IOException("Cannot create upload cache")
+        File.createTempFile("upload-", ".tmp", cache).let { it to it.outputStream() }
+    }
+
+    fun discard() = access.discard()
+
+    fun clear() {
+        journal.delete()
+        if (cache.exists() && !cache.deleteRecursively()) throw IOException("Cannot clear account cache")
+    }
+}
+
+internal class TaskJournal(
+    context: Context,
+    owner: String,
+    private val access: AccountData = AccountData(),
+) : SubmissionStorage {
     private val file = AtomicFile(File(context.noBackupFilesDir, "analysis-${localKey(owner)}"))
     private val adapter = moshi.adapter(TaskSubmission::class.java)
 
     override suspend fun read() = withContext(Dispatchers.IO) {
-        val bytes = try { file.readFully() } catch (_: FileNotFoundException) { return@withContext null }
-        adapter.fromJson(bytes.decodeToString()) ?: throw IOException("Submission journal is empty")
-    }
-
-    override suspend fun save(value: TaskSubmission) = withContext(Dispatchers.IO) {
-        val stream = file.startWrite()
-        try {
-            stream.write(adapter.toJson(value).encodeToByteArray())
-            file.finishWrite(stream)
-        } catch (error: Exception) {
-            file.failWrite(stream)
-            throw error
+        access.access {
+            val bytes = try { file.readFully() } catch (_: FileNotFoundException) { return@access null }
+            adapter.fromJson(bytes.decodeToString()) ?: throw IOException("Submission journal is empty")
         }
     }
 
-    override suspend fun clear() = withContext(Dispatchers.IO) { file.delete() }
+    override suspend fun save(value: TaskSubmission) = withContext(Dispatchers.IO) {
+        access.access {
+            val stream = file.startWrite()
+            try {
+                stream.write(adapter.toJson(value).encodeToByteArray())
+                file.finishWrite(stream)
+            } catch (error: Exception) {
+                file.failWrite(stream)
+                throw error
+            }
+        }
+    }
+
+    override suspend fun clear() = withContext(Dispatchers.IO) { access.access { file.delete() } }
+
+    fun delete() = file.delete()
 }
 
 internal class PendingSubmission : IOException()

@@ -21,12 +21,19 @@ internal class RealConnection(
         .readTimeout(65, TimeUnit.MINUTES).writeTimeout(60, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false).build()
 
+    fun cancelCalls() {
+        api.dispatcher.cancelAll()
+        api.connectionPool.evictAll()
+    }
+
     private fun client() = httpClient().addInterceptor { chain ->
         val request = chain.request()
         if (!sameOrigin(base, request.url) || !request.url.encodedPath.startsWith(base.encodedPath)) {
             throw ProtocolFailure()
         }
-        val bearer = token()?.takeIf(String::isNotBlank) ?: throw ApiFailure(401, null)
+        val bearer = try { token()?.takeIf(String::isNotBlank) }
+            catch (_: kotlinx.coroutines.CancellationException) { throw java.io.IOException("Session discarded") }
+        if (bearer == null) throw ApiFailure(401, null)
         val response = chain.proceed(request.newBuilder().header("Authorization", "Bearer $bearer").build())
         if (response.header("X-BBA-Mock") != null) {
             response.close()

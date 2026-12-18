@@ -72,6 +72,7 @@ internal fun supportedVideo(name: String) = name.substringAfterLast('.').lowerca
 internal suspend fun uploadVideo(
     context: Context,
     repository: WorkflowRepository,
+    files: AccountFiles,
     video: LocalVideo,
     cap: Long,
     onProgress: (Long, Long) -> Unit,
@@ -83,10 +84,10 @@ internal suspend fun uploadVideo(
     var temporary: File? = null
     try {
         val size = known ?: run {
-            val cache = File.createTempFile("upload-", ".tmp", context.cacheDir)
+            val (cache, output) = files.temporaryUpload()
             temporary = cache
-            source(resolver, video.uri).use { input ->
-                cache.outputStream().use { sink ->
+            output.use { sink ->
+                source(resolver, video.uri).use { input ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     var total = 0L
                     while (true) {
@@ -110,6 +111,7 @@ internal suspend fun uploadVideo(
         })
         val safeName = video.name.substringAfterLast('/').substringAfterLast('\\')
             .replace(Regex("[\\r\\n]"), "_")
+        files.access.access { job.ensureActive() }
         repository.upload(MultipartBody.Part.createFormData("file", safeName, body))
     } finally {
         temporary?.delete()

@@ -33,11 +33,17 @@ internal fun CoachTab(
     var openClip by rememberSaveable { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val ready = !state.loading && state.turns.none(CoachTurn::waiting) && selected != null
+    val ready = !report.localDemo && !state.loading && state.turns.none(CoachTurn::waiting) && selected != null
+    val opposition = report.hasOppositionData()
+    val questions = when {
+        report.canReviewOpposition() -> quickQuestions
+        opposition -> quickQuestions.filter { it != DROP_QUESTION && it != TURN_QUESTION }
+        else -> listOf("这一端有哪些可用数据？", "这一端可以如何改进？")
+    }
     LaunchedEffect(state.turns.lastOrNull()?.id) {
         if (state.turns.isNotEmpty()) list.animateScrollToItem(state.turns.size)
     }
-    val suggestions = report.cards.filter { it.side == selected && it.eligibility != "not_eligible" }
+    val suggestions = report.visibleFindings().filter { it.side == selected || it.side == null }
 
     LazyColumn(state = list, contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item("ask") {
@@ -59,19 +65,23 @@ internal fun CoachTab(
                 } else {
                     Text("复盘${sideLabel(selected)}", color = Lime)
                 }
-                Text("问题发送给当前比赛的教练服务。记录保留在本次报告会话。", color = Muted,
-                    style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(question, { question = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
-                    label = { Text("输入复盘问题") }, supportingText = {
-                        Text("${question.trim().codePointCount(0, question.trim().length)} / 500")
-                    }, maxLines = 4)
-                Button({ ask(selected, question); question = "" }, enabled = ready && validQuestion(question.trim()),
-                    modifier = Modifier.fillMaxWidth()) { Text("发送") }
+                if (report.localDemo) {
+                    Text("演示数据 · 以下是固定样例解释与练习。可点选片段和拍次回看。", color = Lime)
+                } else {
+                    Text("问题发送给当前比赛的教练服务。记录保留在本次报告会话。", color = Muted,
+                        style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(question, { question = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
+                        label = { Text("输入复盘问题") }, supportingText = {
+                            Text("${question.trim().codePointCount(0, question.trim().length)} / 500")
+                        }, maxLines = 4)
+                    Button({ ask(selected, question); question = "" }, enabled = ready && validQuestion(question.trim()),
+                        modifier = Modifier.fillMaxWidth()) { Text("发送") }
 
-                quickQuestions.take(if (more) quickQuestions.size else 2).forEach { query ->
-                    OutlinedButton({ ask(selected, query) }, Modifier.fillMaxWidth(), enabled = ready) { Text(query) }
+                    questions.take(if (more) questions.size else 2).forEach { query ->
+                        OutlinedButton({ ask(selected, query) }, Modifier.fillMaxWidth(), enabled = ready) { Text(query) }
+                    }
+                    if (questions.size > 2) TextButton({ more = !more }) { Text(if (more) "收起快捷问题" else "更多快捷问题") }
                 }
-                TextButton({ more = !more }) { Text(if (more) "收起快捷问题" else "更多快捷问题") }
             }
         }
         items(state.turns, key = CoachTurn::id) { turn ->
@@ -93,36 +103,59 @@ internal fun CoachTab(
                     turn.answer?.let { answer ->
                         Text(plainCoachText(answer.text).ifBlank { "暂无教练回答。" })
                         Text("样本数 ${answer.sampleSize}", color = Muted)
-                        val windows = answer.evidence.filter(report::canShowEvidence).mapNotNull { resolveEvidence(it, report.rallies, session.sourceDuration) }
+                        val applicableEvidence = answer.evidence.filter(report::canShowEvidence)
+                        val windows = applicableEvidence.mapNotNull { clip ->
+                            resolveEvidence(clip, report.rallies, session.sourceDuration)?.let { clip to it }
+                        }
                         if (windows.isEmpty()) Text("暂无可回看的证据。", color = Muted)
-                        windows.forEachIndexed { index, window ->
+                        windows.forEachIndexed { index, (clip, window) ->
+                            if (opposition) {
+                                val reply = report.opponentReply(clip)
+                                Text(reply?.let { "对手回应 · ${it.stroke} · ${sourceLabel(it.source)}" }
+                                    ?: "对手回应缺少可靠证据", color = Muted)
+                            }
+                            val matching = report.visibleFindings().filter { card ->
+                                report.findingEvidence(card).any { it == clip } && card.drill.isNotBlank()
+                            }
+                            matching.forEach { Text("${it.title} · 对应练习 · ${it.drill}", color = Lime) }
+                            if (matching.isEmpty()) Text("此片段暂无可准确关联的练习。", color = Muted)
                             val key = "${turn.id}/${window.id}"
-                            EvidenceCard(window, index, session, openClip == key, { openClip = if (openClip == key) null else key })
+                            EvidenceCard(window, index, session, openClip == key, { openClip = if (openClip == key) null else key },
+                                showPressure = opposition)
                         }
                     }
                 }
             }
         }
+        if (suggestions.isEmpty() && report.localDemo) item("no-findings") { Text("本样例暂无当前端的发现。", color = Muted) }
         if (suggestions.isNotEmpty()) {
-            item("session-drills") { SectionTitle("本场训练建议") }
+            item("session-drills") { SectionTitle("本场发现与训练建议") }
             items(suggestions) { card ->
                 OutlinedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(card.title, fontWeight = FontWeight.SemiBold)
-                        card.sampleSize?.let {
-                            Text("样本数 $it · ${eligibilityLabel(card.eligibility)}", color = Muted)
-                        }
+                        Text("样本数 ${card.sampleSize ?: "缺失"} · ${eligibilityLabel(card.eligibility)}", color = Muted)
                         if (card.tendencies.isNotEmpty()) Text("打法倾向 ${card.tendencies.joinToString("、")}")
                         if (card.detail.isNotBlank()) Text(card.detail)
-                        if (card.drill.isNotBlank()) Text(card.drill, color = Lime)
-                        report.evidence.asSequence().filter { it.id in card.evidenceIds && report.canShowEvidence(it) }
-                            .mapNotNull { resolveEvidence(it, report.rallies, session.sourceDuration) }
-                            .forEachIndexed { index, window ->
+                        val clips = report.findingEvidence(card)
+                        if (card.drill.isNotBlank()) {
+                            Text(if (clips.isEmpty()) "通用练习 · ${card.drill}" else "对应练习 · ${card.drill}", color = Lime)
+                        } else Text("练习建议缺失", color = Muted)
+                        if (clips.isEmpty()) Text("可关联片段缺失", color = Muted)
+                        clips.forEachIndexed { index, clip ->
+                            val window = resolveEvidence(clip, report.rallies, session.sourceDuration)
+                            if (opposition) {
+                                val reply = report.opponentReply(clip)
+                                Text(reply?.let { "对手回应 · ${it.stroke} · ${sourceLabel(it.source)}" }
+                                    ?: "对手回应缺少可靠证据", color = Muted)
+                            }
+                            if (window != null) {
                                 val key = "${card.title}/${window.id}"
                                 EvidenceCard(window, index, session, openClip == key, {
                                     openClip = if (openClip == key) null else key
-                                }, playLabel = "查看建议片段 ${index + 1}")
+                                }, playLabel = "查看建议片段 ${index + 1}", showPressure = opposition)
                             }
+                        }
                     }
                 }
             }

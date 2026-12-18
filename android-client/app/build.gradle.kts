@@ -3,6 +3,27 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+abstract class PrepareDemoMedia : DefaultTask() {
+    @get:InputFile
+    abstract val media: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val assets: DirectoryProperty
+
+    @TaskAction
+    fun prepare() {
+        media.get().asFile.copyTo(assets.file("report-demo/demo.mp4").get().asFile, overwrite = true)
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+    val prepare = tasks.register<PrepareDemoMedia>("prepareDebugDemoMedia") {
+        media.set(layout.projectDirectory.file("../../videos/demo.mp4"))
+        assets.set(layout.buildDirectory.dir("generated/demoAssets/debug"))
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(prepare, PrepareDemoMedia::assets)
+}
+
 android {
     namespace = "app.bba.replay"
     compileSdk = 36
@@ -10,8 +31,8 @@ android {
         applicationId = "app.bba.replay"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.3.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     fun endpoint(property: String): String {

@@ -37,6 +37,7 @@ internal fun AppNavigation(
     environment: AppEnvironment,
     activity: Activity,
     coordinator: SubmissionCoordinator,
+    files: AccountFiles,
     health: Health?,
     username: String?,
     host: String?,
@@ -102,7 +103,7 @@ internal fun AppNavigation(
             }
             composable("profile") { ProfileScreen(environment, username, host, switchMode, logout) }
             composable("import") {
-                ImportScreen(draft, workflow, environment.isMock, host, currentHealth,
+                ImportScreen(draft, workflow, files, environment.isMock, host, currentHealth,
                     back = { nav.popBackStack() },
                     next = { nav.navigate("court") { launchSingleTop = true } })
             }
@@ -110,6 +111,16 @@ internal fun AppNavigation(
                 CourtScreen(draft, workflow, coordinator, environment.isMock, { nav.popBackStack() }) { id ->
                     nav.navigate("task/${Uri.encode(id)}") { popUpTo("matches") }
                 }
+            }
+            composable("court/recover/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) {
+                val id = requireNotNull(it.arguments?.getString("id"))
+                RecoverCourtScreen(id, workflow, coordinator, environment.isMock, { nav.popBackStack() },
+                    reselect = {
+                        draft = AnalysisDraft()
+                        if (!environment.isMock) refreshHealth()
+                        nav.navigate("import") { popUpTo("matches") }
+                    },
+                    openTask = { newId -> nav.navigate("task/${Uri.encode(newId)}") { popUpTo("matches") } })
             }
             composable("task/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) {
                 val id = requireNotNull(it.arguments?.getString("id"))
@@ -121,6 +132,7 @@ internal fun AppNavigation(
                         if (!environment.isMock) refreshHealth()
                         nav.navigate("import")
                     },
+                    recoverCalibration = { nav.navigate("court/recover/${Uri.encode(id)}") },
                     replaceTask = { newId ->
                         nav.navigate("task/${Uri.encode(newId)}") {
                             popUpTo("task/{id}") { inclusive = true }

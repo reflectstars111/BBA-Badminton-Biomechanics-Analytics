@@ -73,10 +73,18 @@ data class AnalysisTask(
 
 data class TaskPage(val items: List<AnalysisTask>, @param:Json(name = "next_cursor") val cursor: String?)
 
+internal fun AnalysisTask.calibrationRecovery(request: AnalysisRequest?): CaptureOptions? {
+    if (status != "rejected" || stage !in setOf("court", "calibration", "court_calibration") ||
+        request == null || request.uploadId.isBlank()) return null
+    val input = InputKind.entries.firstOrNull { it.wire == request.inputKind } ?: return null
+    val view = ViewKind.entries.firstOrNull { it.wire == request.viewKind } ?: return null
+    return CaptureOptions(input, view)
+}
+
 interface WorkflowRepository {
     val mediaClient: OkHttpClient
     suspend fun upload(file: MultipartBody.Part?): UploadInfo
-    suspend fun preview(upload: UploadInfo, options: CaptureOptions, frame: Int?): CourtPreview
+    suspend fun preview(uploadId: String, options: CaptureOptions, frame: Int?): CourtPreview
     suspend fun create(key: String, body: AnalysisRequest): AnalysisTask
     suspend fun task(id: String): AnalysisTask
     suspend fun history(cursor: String?): TaskPage
@@ -113,9 +121,9 @@ internal class RealWorkflowRepository(private val connection: RealConnection) : 
     override suspend fun upload(file: MultipartBody.Part?): UploadInfo =
         uploads.upload(requireNotNull(file)).bodyOrThrow()
 
-    override suspend fun preview(upload: UploadInfo, options: CaptureOptions, frame: Int?): CourtPreview {
-        val preview = tasks.preview(upload.id, options.input.wire, options.view.wire, frame).bodyOrThrow()
-        if (preview.uploadId != upload.id || preview.inputKind != options.input.wire ||
+    override suspend fun preview(uploadId: String, options: CaptureOptions, frame: Int?): CourtPreview {
+        val preview = tasks.preview(uploadId, options.input.wire, options.view.wire, frame).bodyOrThrow()
+        if (preview.uploadId != uploadId || preview.inputKind != options.input.wire ||
             preview.viewKind != options.view.wire || preview.imageUrl == null ||
             (frame != null && preview.frame != frame)
         ) throw ProtocolFailure()

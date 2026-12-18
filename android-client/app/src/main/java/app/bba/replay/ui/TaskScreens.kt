@@ -124,6 +124,7 @@ internal fun TaskDetailScreen(
     back: () -> Unit,
     openReport: () -> Unit,
     openImport: () -> Unit,
+    recoverCalibration: () -> Unit,
     replaceTask: (String) -> Unit,
 ) {
     val owner = LocalLifecycleOwner.current
@@ -186,8 +187,16 @@ internal fun TaskDetailScreen(
             }
             state.reason?.takeIf(String::isNotBlank)?.let { MessageCard(it) }
             if (state.reportReady) Button(openReport, Modifier.fillMaxWidth()) { Text("查看报告") }
-            if (state.status in setOf("rejected", "empty")) {
+            if (state.status == "rejected") {
+                if (state.calibrationRecovery(parameters) != null) {
+                    Button(recoverCalibration, Modifier.fillMaxWidth()) { Text("返回标定并修正") }
+                } else {
+                    Text("该任务没有可恢复的标定参数，请重新选择录像。", color = Muted)
+                }
                 OutlinedButton(openImport) { Text("重新选片并标定") }
+            }
+            if (state.status == "empty") {
+                OutlinedButton(openImport) { Text("更换录像") }
             }
             if (state.status == "failed") {
                 if (parameters != null) OutlinedButton({ retry = true }, enabled = !creating) { Text("重新分析") }

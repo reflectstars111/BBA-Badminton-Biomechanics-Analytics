@@ -34,18 +34,21 @@ internal fun CourtScreen(
     coordinator: SubmissionCoordinator,
     mock: Boolean,
     back: () -> Unit,
+    recovery: CalibrationRecovery? = null,
+    reselect: () -> Unit = back,
     openTask: (String) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     val upload = draft.upload
-    if (upload == null) {
+    val uploadId = recovery?.request?.uploadId ?: upload?.id
+    if (uploadId == null) {
         FlowPage("球场标定", mock, back) { MessageCard("请先选择并上传录像。", "返回", back) }
         return
     }
-    val options = draft.options
+    val options = recovery?.options ?: draft.options
     val scope = rememberCoroutineScope()
-    var frame by rememberSaveable(upload.id, options) { mutableStateOf<Int?>(null) }
-    var inputFrame by rememberSaveable(upload.id, options) { mutableStateOf("") }
+    var frame by rememberSaveable(uploadId, options) { mutableStateOf<Int?>(null) }
+    var inputFrame by rememberSaveable(uploadId, options) { mutableStateOf("") }
     var request by remember { mutableIntStateOf(0) }
     var retrying by remember { mutableStateOf(true) }
     var preview by remember { mutableStateOf<CourtPreview?>(null) }
@@ -71,20 +74,22 @@ internal fun CourtScreen(
         request += 1
     }
 
-    LaunchedEffect(upload.id, options, request) {
+    LaunchedEffect(uploadId, options, request) {
         try {
-            val current = repository.preview(upload, options, if (mock) null else frame)
+            val current = repository.preview(uploadId, options, if (mock) null else frame)
             if (current.width <= 0 || current.height <= 0) throw ProtocolFailure()
-            val image = if (mock) mockFrame(context.cacheDir, current, upload.fps, repository.mediaClient)
+            val image = if (mock) mockFrame(context.cacheDir, current, upload?.fps ?: 30.0, repository.mediaClient)
                 else loadPreviewImage(current, repository.mediaClient)
             preview = current
             bitmap = image
-            points = courtPoints(current.reference)
+            points = courtPoints(recovery?.request?.takeIf { it.previewId == current.id }?.reference ?: current.reference)
             inputFrame = current.frame.toString()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            loadingError = failureText(error)
+            loadingError = if (recovery != null && error is ApiFailure && error.status in setOf(403, 404, 410)) {
+                "原上传已失效或不可访问，请重新选择录像。"
+            } else failureText(error)
         } finally {
             retrying = false
         }
@@ -95,7 +100,11 @@ internal fun CourtScreen(
     val issue = courtIssue(points)
     val ready = !retrying && !submitting && current != null && image != null
     FlowPage("球场标定", mock, back) {
-        Text("${upload.name}  ·  ${options.input.label} / ${options.view.label}")
+        Text("${upload?.name ?: recovery?.name ?: uploadId}  ·  ${options.input.label} / ${options.view.label}")
+        if (recovery != null) {
+            MessageCard(recovery.reason ?: "原任务未通过球场标定，请重新确认四角。")
+            OutlinedButton(reselect, enabled = !submitting) { Text("更换录像") }
+        }
         if (retrying) LinearProgressIndicator(Modifier.fillMaxWidth())
         loadingError?.let {
             MessageCard(it, "重试此帧") { load(frame) }
@@ -103,17 +112,21 @@ internal fun CourtScreen(
         }
         if (current != null && image != null) {
             Text("代表帧 ${current.frame}", style = MaterialTheme.typography.titleLarge)
+            if (recovery != null && current.id != recovery.request.previewId) {
+                Text("已获取新代表帧，请在当前画面重新核对四角。", color = Muted)
+            }
             current.captureCheck?.let { Text(it, color = Muted) }
             current.warnings.forEach { Text(it, color = MaterialTheme.colorScheme.error) }
             if (mock) Text("模拟服务使用固定代表帧，换帧与拍摄质量检查由真实服务提供。", color = Muted)
-            if (!mock && upload.frameCount > 0) {
+            if (!mock) {
+                val frameCount = upload?.frameCount?.takeIf { it > 0 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         inputFrame, { inputFrame = it.filter(Char::isDigit).take(9) },
-                        Modifier.weight(1f), label = { Text("帧号 0–${upload.frameCount - 1}") }, singleLine = true,
+                        Modifier.weight(1f), label = { Text(frameCount?.let { "帧号 0–${it - 1}" } ?: "帧号（从 0 开始）") }, singleLine = true,
                         enabled = !submitting, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
-                    val selected = inputFrame.toIntOrNull()?.takeIf { it in 0 until upload.frameCount }
+                    val selected = inputFrame.toIntOrNull()?.takeIf { it >= 0 && (frameCount == null || it < frameCount) }
                     OutlinedButton({ selected?.let(::load) },
                         enabled = !submitting && selected != null && selected != current.frame) { Text("使用此帧") }
                 }
@@ -182,10 +195,14 @@ internal fun CourtScreen(
                     dialog = false
                     submitting = true
                     submitError = null
-                    val body = AnalysisRequest(current, options, points.coordinates())
+                    val body = recovery?.request?.copy(
+                        previewId = current.id,
+                        reference = points.coordinates(),
+                        netTopPoints = recovery.request.netTopPoints.takeIf { recovery.request.previewId == current.id },
+                    ) ?: AnalysisRequest(current, options, points.coordinates())
                     scope.launch {
                         try {
-                            openTask(coordinator.submit(body, draftId = draft.id).id)
+                            openTask(coordinator.submit(body, restartFrom = recovery?.taskId, draftId = draft.id).id)
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
@@ -199,6 +216,45 @@ internal fun CourtScreen(
             },
             dismissButton = { TextButton({ dialog = false }) { Text("返回检查") } },
         )
+    }
+}
+
+internal data class CalibrationRecovery(
+    val taskId: String, val request: AnalysisRequest, val options: CaptureOptions,
+    val name: String?, val reason: String?,
+)
+
+@Composable
+internal fun RecoverCourtScreen(
+    id: String, repository: WorkflowRepository, coordinator: SubmissionCoordinator,
+    mock: Boolean, back: () -> Unit, reselect: () -> Unit, openTask: (String) -> Unit,
+) {
+    var recovery by remember(id) { mutableStateOf<CalibrationRecovery?>(null) }
+    var error by remember(id) { mutableStateOf<String?>(null) }
+    val draft = remember(id) { AnalysisDraft() }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(id, attempt) {
+        try {
+            val task = repository.task(id)
+            val request = task.parameters ?: coordinator.latest()?.takeIf { it.analysisId == id }?.request
+            val options = task.calibrationRecovery(request)
+            if (request != null && options != null) {
+                recovery = CalibrationRecovery(id, request, options, task.fileName, task.reason)
+            } else error = "原任务没有可恢复的标定参数，请重新选择录像。"
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (problem: Exception) {
+            error = failureText(problem)
+        }
+    }
+    val current = recovery
+    if (current != null) CourtScreen(draft, repository, coordinator, mock, back, current, reselect, openTask)
+    else FlowPage("恢复球场标定", mock, back) {
+        if (error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else {
+            MessageCard(requireNotNull(error), "重试") { error = null; attempt++ }
+            OutlinedButton(reselect) { Text("重新选择录像") }
+        }
     }
 }
 

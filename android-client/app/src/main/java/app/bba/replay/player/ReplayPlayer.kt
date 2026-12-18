@@ -25,6 +25,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.datasource.DefaultDataSource
+import app.bba.replay.BuildConfig
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -201,13 +203,15 @@ internal fun rememberReplaySession(
     analysisUrl: String?,
     client: OkHttpClient,
     restored: ReplayBookmark,
+    localDemo: Boolean = false,
     onSave: (ReplayBookmark) -> Unit,
 ): ReplaySession {
     val context = LocalContext.current.applicationContext
     val owner = LocalLifecycleOwner.current
     val save by rememberUpdatedState(onSave)
-    val session = remember(context, sourceUrl, analysisUrl, client) {
-        ReplaySession(createPlayer(context, client), sourceUrl, analysisUrl, restored)
+    require(!localDemo || (BuildConfig.DEBUG && sourceUrl == "asset:///report-demo/demo.mp4" && analysisUrl == null))
+    val session = remember(context, sourceUrl, analysisUrl, client, localDemo) {
+        ReplaySession(createPlayer(context, client, localDemo), sourceUrl, analysisUrl, restored)
     }
 
     DisposableEffect(session, owner) {
@@ -242,11 +246,14 @@ internal fun rememberReplaySession(
 }
 
 @OptIn(UnstableApi::class)
-private fun createPlayer(context: Context, client: OkHttpClient): ExoPlayer =
-    ExoPlayer.Builder(context)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(client)))
+private fun createPlayer(context: Context, client: OkHttpClient, localDemo: Boolean): ExoPlayer {
+    val network = OkHttpDataSource.Factory(client)
+    val source = if (localDemo) DefaultDataSource.Factory(context, network) else network
+    return ExoPlayer.Builder(context)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(source))
         .build()
         .apply { setSeekParameters(SeekParameters.EXACT) }
+}
 
 @OptIn(UnstableApi::class)
 @Composable

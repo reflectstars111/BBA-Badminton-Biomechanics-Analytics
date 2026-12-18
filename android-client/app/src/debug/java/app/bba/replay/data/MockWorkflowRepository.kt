@@ -24,9 +24,9 @@ internal class MockWorkflowRepository(private val base: HttpUrl) : WorkflowRepos
         return uploads.upload(emptyMap()).bodyOrThrow()
     }
 
-    override suspend fun preview(upload: UploadInfo, options: CaptureOptions, frame: Int?): CourtPreview {
-        val result = tasks.preview(upload.id, options.input.wire, options.view.wire, null).bodyOrThrow()
-        if (result.uploadId != upload.id) throw ProtocolFailure()
+    override suspend fun preview(uploadId: String, options: CaptureOptions, frame: Int?): CourtPreview {
+        val result = tasks.preview(uploadId, options.input.wire, options.view.wire, null).bodyOrThrow()
+        if (result.uploadId != uploadId) throw ProtocolFailure()
         return result.copy(mediaUrl = mediaUrl(base, result.mediaUrl))
     }
 

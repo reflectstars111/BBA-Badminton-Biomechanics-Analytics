@@ -14,6 +14,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import app.bba.replay.BuildConfig
 import app.bba.replay.buildMockEnvironment
 import app.bba.replay.data.*
@@ -27,11 +30,16 @@ internal fun BbaRoot(activity: Activity) {
     val account by manager.state.collectAsStateWithLifecycle()
     var useMock by rememberSaveable { mutableStateOf(mock != null) }
     val session = account.session
-    val real = remember(base, session) {
-        if (base == null || session == null) null else {
-            val connection = RealConnection(base, { session.token }, manager::expired)
-            AppEnvironment(RealReportRepository(connection), workflow = RealWorkflowRepository(connection))
-        }
+    val realFiles = remember(session, account.generation) { session?.let(manager::files) }
+    val connection = remember(base, session, account.generation) {
+        if (base == null || session == null) null else RealConnection(base,
+            { realFiles?.access?.access { session.token } }, manager::expired)
+    }
+    DisposableEffect(connection) {
+        onDispose { connection?.cancelCalls() }
+    }
+    val real = remember(connection) {
+        connection?.let { AppEnvironment(RealReportRepository(it), workflow = RealWorkflowRepository(it)) }
     }
     val active = if (useMock) mock else real
     val switch: (() -> Unit)? = if (mock == null) null else { { useMock = !useMock } }
@@ -39,13 +47,20 @@ internal fun BbaRoot(activity: Activity) {
         "real|$base|${session.userId}"
     } else null
 
-    if (active != null && owner != null) key(owner) {
-        val coordinator = remember(active, owner) {
-            SubmissionCoordinator(requireNotNull(active.workflow), TaskJournal(activity, owner))
+    if (active != null && owner != null) key(owner, if (useMock) 0 else account.generation) {
+        val files = if (useMock) remember(owner) { AccountFiles(activity, owner) } else requireNotNull(realFiles)
+        val coordinator = remember(active, files) {
+            SubmissionCoordinator(requireNotNull(active.workflow), files.journal)
         }
-        AppNavigation(active, activity, coordinator, account.health.takeUnless { useMock },
-            session?.username.takeUnless { useMock }, base?.host.takeUnless { useMock },
-            switch, if (useMock) null else manager::logout, manager::refreshHealth)
+        val viewModels = remember { object : ViewModelStoreOwner {
+            override val viewModelStore = ViewModelStore()
+        } }
+        DisposableEffect(viewModels) { onDispose { viewModels.viewModelStore.clear() } }
+        CompositionLocalProvider(LocalViewModelStoreOwner provides viewModels) {
+            AppNavigation(active, activity, coordinator, files, account.health.takeUnless { useMock },
+                session?.username.takeUnless { useMock }, base?.host.takeUnless { useMock },
+                switch, if (useMock) null else manager::logout, manager::refreshHealth)
+        }
     } else {
         LoginScreen(
             account, if (mock == null) "正式环境" else "测试环境", base?.host, switch, manager::login,

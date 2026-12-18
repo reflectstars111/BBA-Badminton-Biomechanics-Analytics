@@ -128,9 +128,53 @@ internal fun percentage(fraction: Double): String = "${decimal(fraction * 100)}%
 internal fun ReplayReport.canShowEvidence(entry: Evidence): Boolean =
     scope == "dual_side" || (availableSides().isNotEmpty() && entry.events.all { it.side in availableSides() })
 
-internal fun ReplayReport.visibleCharts(): List<ReportChart> = when (scope) {
-    "dual_side" -> charts
-    "near_only" -> charts.filter { "near" in it.name.split('_') }
-    "far_only" -> charts.filter { "far" in it.name.split('_') }
-    else -> emptyList()
+internal fun ReplayReport.visibleCharts(): List<ReportChart> =
+    if (scope == "dual_side") charts else charts.filter { it.side in availableSides() }
+
+internal fun ReplayReport.canReviewOpposition(): Boolean =
+    scope == "dual_side" && (turnEvidence().isNotEmpty() ||
+        (listOfNotNull(initiative) + initiativeBySide.values).any {
+            it.eligibility in setOf("eligible", "experimental") &&
+                (it.pressure == 0 || initiativeFractions(it) != null)
+        })
+
+internal fun ReplayReport.findingEvidence(card: CoachCard): List<Evidence> {
+    if (card.eligibility == "not_eligible" || (card.side != null && card.side !in availableSides())) return emptyList()
+    return card.evidenceIds.distinct().mapNotNull { id ->
+        evidence.singleOrNull { it.id == id }?.takeIf { clip ->
+            canShowEvidence(clip) && clip.eligibility in setOf("eligible", "experimental") && clip.events.isNotEmpty() &&
+                (card.side == null || clip.events.first().side == card.side) &&
+                resolveEvidence(clip, rallies) != null
+        }
+    }
+}
+
+internal fun ReplayReport.visibleFindings(): List<CoachCard> = cards.filter { card ->
+    card.eligibility != "not_eligible" && (card.side == null || card.side in availableSides()) &&
+        (canReviewOpposition() || findingEvidence(card).any { clip ->
+            opponentReply(clip) != null ||
+            clip.events.all { it.side == card.side && it.level == null && it.pressure == null }
+        })
+}
+
+internal fun ReplayReport.hasOppositionData(): Boolean = canReviewOpposition() || evidence.any { opponentReply(it) != null }
+
+internal fun ReplayReport.opponentReply(clip: Evidence): Shot? {
+    if (scope != "dual_side" || clip.eligibility !in setOf("eligible", "experimental") ||
+        clip.events.size < 2 || resolveEvidence(clip, rallies) == null) return null
+    val first = clip.events[0]
+    val second = clip.events[1]
+    if (first.side !in availableSides() || second.side !in availableSides() || first.side == second.side ||
+        second.stroke.isNullOrBlank() || second.source !in setOf("confirmed", "candidate")) return null
+    val observed = rallies.singleOrNull { it.id == clip.rallyId }?.events?.sortedBy(Shot::offsetMs)
+    if (observed != null) {
+        val index = observed.indexOfFirst { it.frame == first.frame && it.offsetMs == first.offsetMs && it.side == first.side }
+        val reply = observed.getOrNull(index + 1)
+        if (index < 0 || reply == null || reply.frame != second.frame || reply.offsetMs != second.offsetMs ||
+            reply.side != second.side || reply.stroke != second.stroke) return null
+    } else {
+        // A supplied three-shot window explicitly identifies the alternating sequence.
+        if (clip.events.size != 3 || clip.events[2].side != first.side) return null
+    }
+    return second
 }

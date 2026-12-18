@@ -1,14 +1,13 @@
 package app.bba.replay.data
 
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Test
 
 class LocalReportExamplesTest {
     @Test fun debugTimelineFitsDemoMediaAndDerivedCountsAgreeWithSample() {
-        val base = "http://127.0.0.1:8787/api/v1/".toHttpUrl()
-        val dual = sampleReport(base, single = false)
-        assertEquals("http://127.0.0.1:8787/api/v1/media/demo.mp4", dual.sourceUrl)
+        val dual = sampleReport(single = false)
+        assertEquals("asset:///report-demo/demo.mp4", dual.sourceUrl)
+        assertTrue(dual.localDemo)
         assertTrue(dual.rallies.all { requireNotNull(it.endMs()) <= 14_200L })
         val turns = dual.turnEvidence()
         val initiative = requireNotNull(dual.initiative)
@@ -21,10 +20,13 @@ class LocalReportExamplesTest {
         assertNotNull(dual.demoNotice)
         assertTrue(dual.charts.all { it.demoAsset != null })
 
-        val single = sampleReport(base, single = true)
+        val single = sampleReport(single = true)
         assertEquals(listOf("near"), single.availableSides())
         assertTrue(single.rallies.all { rally -> single.timeline(rally).all { it.shot.side == "near" } })
         assertTrue(single.turnEvidence().isEmpty())
         assertNull(single.players.first { it.side == "far" }.distance)
+        assertFalse(single.canReviewOpposition())
+        assertEquals("near", single.visibleCharts().single().side)
+        assertEquals("demo-near", single.findingEvidence(single.cards.single()).single().id)
     }
 }

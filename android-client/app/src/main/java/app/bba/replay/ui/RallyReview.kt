@@ -25,13 +25,17 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
     var outcome by rememberSaveable { mutableStateOf<TurnOutcome?>(null) }
     var openWindow by rememberSaveable { mutableStateOf<String?>(null) }
 
+    val opposition = remember(report) { report.canReviewOpposition() }
+    val showPressure = remember(report) { report.hasOppositionData() }
+    val selectedSide = sideFilter.takeIf { it in report.availableSides() }
+    LaunchedEffect(opposition) { if (!opposition) panel = 0 }
     Column(Modifier.fillMaxSize()) {
-        SecondaryTabRow(selectedTabIndex = panel) {
+        if (opposition) SecondaryTabRow(selectedTabIndex = panel) {
             listOf("逐回合", "攻防转折").forEachIndexed { index, text ->
                 Tab(panel == index, { panel = index }, text = { Text(text) })
             }
         }
-        if (panel == 1) {
+        if (opposition && panel == 1) {
             InitiativePanel(report, session, turnSide, { turnSide = it }, opener, { opener = it },
                 outcome, { outcome = it }, openWindow, { openWindow = it })
         } else {
@@ -62,7 +66,7 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
                         playing == null -> "回合间隔"
                         else -> "原片位置在第 ${rallies.indexOf(playing) + 1} 回合"
                     }, color = Muted)
-                    SideFilters(report.availableSides(), sideFilter, { sideFilter = it }, "全部拍次")
+                    SideFilters(report.availableSides(), selectedSide, { sideFilter = it }, "全部拍次")
                     if (rallies.isEmpty()) Text("暂无可复盘回合。", color = Muted)
                 }
                 itemsIndexed(rallies, key = { _, rally -> rally.id }) { index, rally ->
@@ -91,13 +95,13 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
                             }
                             if (opened == rally.id) {
                                 val events = timelines[rally.id].orEmpty()
-                                val displayed = events.withIndex().filter { sideFilter == null || it.value.shot.side == sideFilter }
+                                val displayed = events.withIndex().filter { selectedSide == null || it.value.shot.side == selectedSide }
                                 if (displayed.isEmpty()) Text("当前筛选暂无可回看的拍次。", color = Muted)
                                 displayed.forEach { (number, timed) ->
                                     ShotRow("第 ${number + 1} 拍", timed.shot, timed.ms, timed == highlighted,
-                                        session.canSeekSource(timed.ms), onSeek = { session.seekSource(timed.ms) })
+                                        session.canSeekSource(timed.ms), showPressure = showPressure, onSeek = { session.seekSource(timed.ms) })
                                 }
-                                RallyMotion(rally, report.availableSides(), sideFilter)
+                                RallyMotion(rally, report.availableSides(), selectedSide)
                             }
                         }
                     }
@@ -247,6 +251,7 @@ internal fun EvidenceCard(
     window: ReplayWindow, index: Int, session: ReplaySession, expanded: Boolean, onExpand: () -> Unit,
     tactical: Boolean = false,
     playLabel: String = "回看第 ${index + 1} 组",
+    showPressure: Boolean = tactical,
 ) {
     val available = session.canSeekSource(window.endMs)
     val active by remember(window, session) {
@@ -266,14 +271,15 @@ internal fun EvidenceCard(
         if (expanded) window.shots.forEachIndexed { number, (shot, time) ->
             val label = if (tactical) listOf("第一拍 · 起手端", "第二拍 · 对端回应", "第三拍 · 起手端衔接")[number]
                 else "第 ${number + 1} 拍"
-            ShotRow(label, shot, time, number == active, available, "shot-${number + 1}") { session.seekSource(time) }
+            ShotRow(label, shot, time, number == active, available, "shot-${number + 1}", showPressure) { session.seekSource(time) }
         }
     }
 }
 
 @Composable
 private fun ShotRow(
-    title: String, shot: Shot, at: Long, active: Boolean, enabled: Boolean, tag: String? = null, onSeek: () -> Unit,
+    title: String, shot: Shot, at: Long, active: Boolean, enabled: Boolean, tag: String? = null,
+    showPressure: Boolean = true, onSeek: () -> Unit,
 ) {
     var details by rememberSaveable(shot.frame, at) { mutableStateOf(false) }
     val angles = shot.angles.orEmpty()
@@ -287,7 +293,7 @@ private fun ShotRow(
             Text("$title · ${clockText(at)}")
             Text("${sideLabel(shot.side)} · ${shot.stroke ?: "球种待核"} · ${sourceLabel(shot.source)}",
                 style = MaterialTheme.typography.bodySmall)
-            Text("本拍 ${shot.level ?: "待核"}" + (shot.pressure?.let { " · 拍后 $it" }.orEmpty()),
+            if (showPressure) Text("本拍 ${shot.level ?: "待核"}" + (shot.pressure?.let { " · 拍后 $it" }.orEmpty()),
                 style = MaterialTheme.typography.bodySmall)
         }
     }

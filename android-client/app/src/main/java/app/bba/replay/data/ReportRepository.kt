@@ -21,6 +21,7 @@ data class ReplayReport(
     val shuttleAvgPxS: Double? = null,
     val title: String? = null,
     val demoNotice: String? = null,
+    val localDemo: Boolean = false,
 )
 
 data class PlayerMetric(
@@ -57,7 +58,7 @@ data class Initiative(
     val eligibility: String, val reason: String?, val pressure: Int?, val kept: Int?,
     val even: Int?, val lost: Int?, val pending: Int?,
 )
-data class ReportChart(val name: String, val url: String?, val demoAsset: String? = null)
+data class ReportChart(val name: String, val url: String?, val demoAsset: String? = null, val side: String? = null)
 data class CoachAnswer(
     val text: String, val sampleSize: Int, val evidence: List<Evidence>,
     val mode: String? = null, val revision: Int? = null,

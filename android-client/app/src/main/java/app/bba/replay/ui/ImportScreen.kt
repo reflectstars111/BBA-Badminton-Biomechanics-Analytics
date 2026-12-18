@@ -37,6 +37,7 @@ private data class Transfer(val sent: Long, val total: Long)
 internal fun ImportScreen(
     draft: AnalysisDraft,
     repository: WorkflowRepository,
+    files: AccountFiles,
     mock: Boolean,
     host: String?,
     health: Health?,
@@ -93,7 +94,7 @@ internal fun ImportScreen(
                 var lastUpdate = 0L
                 val expected = coroutineContext.job
                 val result = if (mock) repository.upload(null) else uploadVideo(
-                    context, repository, requireNotNull(local), cap,
+                    context, repository, files, requireNotNull(local), cap,
                 ) { sent, total ->
                     val now = android.os.SystemClock.elapsedRealtime()
                     if (sent == 0L || sent == total || now - lastUpdate >= 150) {

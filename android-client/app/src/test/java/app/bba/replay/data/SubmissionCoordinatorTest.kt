@@ -3,6 +3,8 @@ package app.bba.replay.data
 import app.bba.replay.ui.shouldPollAfterFailure
 import java.io.IOException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -54,14 +56,53 @@ class SubmissionCoordinatorTest {
         assertFalse(shouldPollAfterFailure(ApiFailure(404, null)))
     }
 
-    private class Journal : SubmissionStorage {
-        var entry: TaskSubmission? = null
-        override suspend fun read() = entry
-        override suspend fun save(value: TaskSubmission) { entry = value }
-        override suspend fun clear() { entry = null }
+    @Test fun expiredSessionRetainsPendingKeyButDiscardBlocksLateWrite() = runBlocking {
+        val journal = Journal()
+        val server = Tasks(journal, dropFirstResponse = true, failure = ApiFailure(401, null))
+        val coordinator = SubmissionCoordinator(server, journal)
+        assertEquals(401, (runCatching { coordinator.submit(request) }.exceptionOrNull() as ApiFailure).status)
+        val key = journal.entry?.key
+        assertNotNull(key)
+        assertEquals("a1", coordinator.resume()?.id)
+        assertEquals(listOf(key, key), server.keys)
+
+        val privateJournal = Journal()
+        val otherJournal = Journal()
+        otherJournal.save(TaskSubmission("other-account", request))
+        val entered = CompletableDeferred<Unit>()
+        val received = CompletableDeferred<Unit>()
+        val delayed = Tasks(privateJournal, beforeResponse = { entered.complete(Unit); received.await() })
+        val work = async { runCatching { SubmissionCoordinator(delayed, privateJournal).submit(request) } }
+        entered.await()
+        privateJournal.access.discard()
+        privateJournal.entry = null
+        received.complete(Unit)
+        assertTrue(work.await().exceptionOrNull() is CancellationException)
+        assertNull(privateJournal.entry)
+        assertEquals("other-account", otherJournal.entry?.key)
     }
 
-    private class Tasks(private val journal: Journal, private val dropFirstResponse: Boolean = false) : WorkflowRepository {
+    @Test fun onlyRecoverableCalibrationRejectionUsesOriginalCaptureOptions() {
+        val task = AnalysisTask("a1", "rejected", "court_calibration", null, null, "四角", false)
+        assertEquals(CaptureOptions(InputKind.UNCUT, ViewKind.LOW), task.calibrationRecovery(request))
+        assertNull(task.calibrationRecovery(null))
+        assertNull(task.copy(status = "empty").calibrationRecovery(request))
+        assertNull(task.copy(stage = "player_tracking").calibrationRecovery(request))
+    }
+
+    private class Journal : SubmissionStorage {
+        val access = AccountData()
+        var entry: TaskSubmission? = null
+        override suspend fun read() = access.access { entry }
+        override suspend fun save(value: TaskSubmission) { access.access { entry = value } }
+        override suspend fun clear() { access.access { entry = null } }
+    }
+
+    private class Tasks(
+        private val journal: Journal, private val dropFirstResponse: Boolean = false,
+        private val failure: IOException = IOException("Response lost"),
+        private val beforeResponse: suspend () -> Unit = {},
+    ) : WorkflowRepository {
         override val mediaClient = OkHttpClient()
         private val ids = mutableMapOf<String, String>()
         val keys = mutableListOf<String>()
@@ -73,7 +114,8 @@ class SubmissionCoordinatorTest {
             assertNull(journal.entry?.analysisId)
             keys += key
             val id = ids.getOrPut(key) { "a${ids.size + 1}" }
-            if (dropFirstResponse && keys.size == 1) throw IOException("Response lost")
+            if (dropFirstResponse && keys.size == 1) throw failure
+            beforeResponse()
             return AnalysisTask(id, "queued", null, null, null, null, false)
         }
 
@@ -83,7 +125,7 @@ class SubmissionCoordinatorTest {
         }
 
         override suspend fun upload(file: MultipartBody.Part?) = error("Unexpected upload")
-        override suspend fun preview(upload: UploadInfo, options: CaptureOptions, frame: Int?) = error("Unexpected preview")
+        override suspend fun preview(uploadId: String, options: CaptureOptions, frame: Int?) = error("Unexpected preview")
         override suspend fun history(cursor: String?) = error("Unexpected history")
     }
 }

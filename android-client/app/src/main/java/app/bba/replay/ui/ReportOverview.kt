@@ -51,9 +51,11 @@ internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: 
         }
         item("movement") {
             SectionTitle("球员移动")
+            report.players.filter { it.side !in sides && !it.reason.isNullOrBlank() }.forEach {
+                Text("${sideLabel(it.side)} · 不可分析 · ${it.reason}", color = Muted)
+            }
             if (activePlayers.isEmpty()) {
-                MessageCard(report.players.mapNotNull(PlayerMetric::reason).distinct().joinToString("；")
-                    .ifBlank { "暂无可用球员移动数据。" })
+                MessageCard("暂无可用球员移动数据。")
             } else {
                 activePlayers.forEach { player ->
                     val note = player.reason?.let { " · $it" }.orEmpty()
@@ -112,7 +114,7 @@ internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: 
         AlertDialog(onDismissRequest = { detail = null }, title = { Text("统计明细") },
             text = { Text(value) }, confirmButton = { TextButton({ detail = null }) { Text("关闭") } })
     }
-    chart?.let { ReportChartDialog(it, mediaClient) { chart = null } }
+    chart?.takeIf { it in visibleCharts }?.let { ReportChartDialog(it, mediaClient) { chart = null } }
 }
 
 @Composable

@@ -14,13 +14,24 @@ internal data class AccountState(
     val health: Health? = null,
     val busy: Boolean = true,
     val message: String? = null,
+    val generation: Int = 0,
 )
 
-internal class SessionManager(context: Context, base: HttpUrl?) : ViewModel() {
+internal class SessionManager(private val context: Context, private val base: HttpUrl?) : ViewModel() {
     private val backend = base?.let(::AuthRepository)
     private val storage = base?.let { SessionStore(context, it.toString()) }
     private val mutable = MutableStateFlow(AccountState())
     val state = mutable.asStateFlow()
+    private val accounts = mutableMapOf<String, AccountFiles>()
+
+    fun files(session: Session): AccountFiles = accounts.getOrPut(session.userId) {
+        AccountFiles(context, "real|$base|${session.userId}")
+    }
+
+    private fun authenticated(session: Session) {
+        files(session)
+        mutable.update { it.copy(session = session, generation = it.generation + 1) }
+    }
 
     init {
         viewModelScope.launch {
@@ -37,7 +48,7 @@ internal class SessionManager(context: Context, base: HttpUrl?) : ViewModel() {
                     } catch (_: java.io.IOException) {
                         saved
                     }
-                    if (notExpired(verified)) mutable.update { it.copy(session = verified) }
+                    if (notExpired(verified)) authenticated(verified)
                     else withContext(Dispatchers.IO) { storage?.clear() }
                 } else if (saved != null) {
                     withContext(Dispatchers.IO) { storage?.clear() }
@@ -78,7 +89,7 @@ internal class SessionManager(context: Context, base: HttpUrl?) : ViewModel() {
                 val session = api.login(username.trim(), password)
                 if (!notExpired(session)) throw ApiFailure(401, null)
                 withContext(Dispatchers.IO) { requireNotNull(storage).save(session) }
-                mutable.update { it.copy(session = session) }
+                authenticated(session)
                 refreshHealth()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -104,10 +115,18 @@ internal class SessionManager(context: Context, base: HttpUrl?) : ViewModel() {
     }
 
     private fun clear(session: Session, message: String, revoke: Boolean) {
+        val discarded = if (revoke) accounts.remove(session.userId)?.also { it.discard() } else null
         mutable.update { it.copy(session = null, busy = true, message = message) }
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { storage?.clear() }
-            mutable.update { it.copy(busy = false) }
+            try {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    storage?.clear()
+                    discarded?.clear()
+                }
+                mutable.update { it.copy(busy = false) }
+            } catch (error: java.io.IOException) {
+                mutable.update { it.copy(busy = false, message = "已退出登录，但部分私有缓存清理失败。") }
+            }
             if (revoke) {
                 try {
                     backend?.logout(session.token)

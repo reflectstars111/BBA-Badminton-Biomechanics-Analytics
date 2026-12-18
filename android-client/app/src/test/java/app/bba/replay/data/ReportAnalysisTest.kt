@@ -51,6 +51,31 @@ class ReportAnalysisTest {
         assertTrue(report.copy(scope = "near_only").turnEvidence().isEmpty())
     }
 
+    @Test fun scopeAndExactFindingEvidenceControlOpponentAndChartVisibility() {
+        val shots = listOf(
+            Shot(0, "near", "吊球", "confirmed", "主动", 0),
+            Shot(700, "far", "挑球", "confirmed", "被动", 20),
+            Shot(1400, "near", "杀球", "candidate", "主动", 40),
+        )
+        val entry = Evidence("good", "r1", "experimental", shots)
+        val card = CoachCard("吊球", "", "练习", listOf("good"), "near", 1, "experimental")
+        val dual = report(listOf(Rally("r1", 0, 3000, events = shots))).copy(
+            evidence = listOf(entry), cards = listOf(card, card.copy(evidenceIds = listOf("missing"))),
+            charts = listOf(ReportChart("near_guess", null), ReportChart("explicit", null, side = "near")),
+        )
+        assertTrue(dual.canReviewOpposition())
+        assertEquals(listOf(entry), dual.findingEvidence(card))
+        assertEquals(shots[1], dual.opponentReply(entry))
+        assertTrue(dual.findingEvidence(card.copy(evidenceIds = listOf("missing"))).isEmpty())
+        assertNull(dual.opponentReply(entry.copy(events = listOf(shots[0], shots[2]))))
+        val single = dual.copy(scope = "near_only")
+        assertFalse(single.canReviewOpposition())
+        assertTrue(single.visibleFindings().isEmpty())
+        assertEquals(listOf("explicit"), single.visibleCharts().map { it.name })
+        assertNull(single.opponentReply(entry))
+        assertFalse(dual.copy(scope = "far_only").canReviewOpposition())
+    }
+
     private fun report(rallies: List<Rally>) =
         ReplayReport("a1", 1, "dual_side", "", emptyList(), rallies, emptyList(), emptyList())
 }

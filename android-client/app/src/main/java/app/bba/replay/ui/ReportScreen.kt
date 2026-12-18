@@ -69,7 +69,8 @@ internal fun ReportScreen(
             }
         } else {
             val session = rememberReplaySession(report.sourceUrl, report.analysisVideoUrl, repository.mediaClient,
-                ReplayBookmark(if (analysisSelected) VideoTrack.ANALYSIS else VideoTrack.SOURCE, sourceMs, analysisMs, speed)) {
+                ReplayBookmark(if (analysisSelected) VideoTrack.ANALYSIS else VideoTrack.SOURCE, sourceMs, analysisMs, speed),
+                localDemo = report.localDemo) {
                 sourceMs = it.sourceMs
                 analysisMs = it.analysisMs
                 analysisSelected = it.track == VideoTrack.ANALYSIS
@@ -84,11 +85,9 @@ internal fun ReportScreen(
                 derivedStateOf { timeline.firstOrNull { it.ms > session.sourcePosition }?.ms }
             }
             val finding = remember(report) {
-                report.cards.firstNotNullOfOrNull { card ->
-                    if (card.eligibility == "not_eligible" ||
-                        (card.side != null && card.side !in report.availableSides())
-                    ) null else report.evidence.firstNotNullOfOrNull { clip ->
-                        if (clip.id in card.evidenceIds && report.canShowEvidence(clip)) resolveEvidence(clip, rallies)?.let { card to it } else null
+                report.visibleFindings().firstNotNullOfOrNull { card ->
+                    report.findingEvidence(card).firstNotNullOfOrNull { clip ->
+                        resolveEvidence(clip, rallies)?.let { card to it }
                     }
                 }
             }
@@ -126,7 +125,7 @@ internal fun ReportScreen(
                         ) {
                             Column(Modifier.fillMaxWidth()) {
                                 Text(card.title, fontWeight = FontWeight.SemiBold)
-                                Text("回看重点片段", style = MaterialTheme.typography.labelSmall)
+                                Text("样本数 ${card.sampleSize ?: "缺失"} · 回看重点片段", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -140,7 +139,7 @@ internal fun ReportScreen(
                     } else if (state.loading) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
-                    savedTabs.SaveableStateProvider(tab) {
+                    savedTabs.SaveableStateProvider("${report.id}/${report.revision}/${report.scope}/$tab") {
                         when (tab) {
                             0 -> ReportOverview(report, session.sourceDuration, repository.mediaClient)
                             1 -> RallyReview(report, rallies, session)

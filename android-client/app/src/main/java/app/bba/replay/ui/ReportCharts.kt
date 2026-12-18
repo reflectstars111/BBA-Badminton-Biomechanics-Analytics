@@ -35,12 +35,26 @@ internal fun chartTitle(chart: ReportChart): String {
     val title = when {
         name == "player_movement_topdown" -> "全场移动轨迹"
         name == "player_standardized_fullcourt_split_compare" -> "全场站位对比"
+        name == "player_near_standardized_halfcourt_heatmap" -> "标准化半场热力图"
+        name == "player_far_standardized_halfcourt_heatmap" -> "半场热力图"
+        name == "player_rally_001_topdown_trajectory" -> "回合移动轨迹"
+        name == "player_smoothing_gain" -> "球员轨迹平滑效果"
+        name == "player_track_rows" -> "球员追踪记录"
+        name == "shuttle_smoothing_gain" -> "羽毛球轨迹平滑效果"
+        name == "shuttle_trajectory_samples" -> "羽毛球轨迹采样"
+        name == "shuttle_visible_ratio" -> "羽毛球可见比例"
+        name == "shuttle_visible_vs_interpolated" -> "羽毛球可见与插值对比"
         "heatmap" in name -> "球场热力图"
         "track" in name || "trajectory" in name -> "移动轨迹"
         else -> "运动图表"
     }
     return if (chart.side in setOf("near", "far")) "${sideLabel(chart.side)} · $title" else title
 }
+
+internal fun chartAttribution(chart: ReportChart): String = listOfNotNull(
+    chart.side?.takeIf { it in setOf("near", "far") }?.let { "图表归属 · ${sideLabel(it)}" },
+    chart.rallyId?.let { "回合 $it" },
+).joinToString(" · ").ifEmpty { "报告级图表 · 端别未标明" }
 
 @Composable
 internal fun ReportChartDialog(chart: ReportChart, client: OkHttpClient, close: () -> Unit) {
@@ -88,8 +102,8 @@ internal fun ChartViewer(
     Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(chartTitle(chart), style = MaterialTheme.typography.titleLarge)
-            Text(if (chart.side in setOf("near", "far")) "图表归属 · ${sideLabel(chart.side)}" else "整场报告 · 端别未标明",
-                color = Muted, style = MaterialTheme.typography.labelMedium)
+            Text(chartAttribution(chart), color = Muted, style = MaterialTheme.typography.labelMedium)
+            if (chartTitle(chart) == "运动图表") Text(chart.name, color = Muted, style = MaterialTheme.typography.labelSmall)
             if (chart.demoAsset == "report-demo/heatmap.png") Text("方位图例 · 上方远端 / 下方近端",
                 color = Muted, style = MaterialTheme.typography.bodySmall)
             if (chart.demoAsset != null) Text("演示数据 · 内置图表", color = Lime, style = MaterialTheme.typography.labelMedium)

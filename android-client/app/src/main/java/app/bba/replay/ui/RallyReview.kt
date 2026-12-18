@@ -125,22 +125,30 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
 
 @Composable
 private fun RallyMotion(rally: Rally, sides: List<String>, selected: String?) {
-    val allowed = sides.filter { selected == null || it == selected }
-    val phases = rally.phases.orEmpty().filter { it.side in allowed && !it.phase.isNullOrBlank() }
+    fun visible(side: String?): Boolean =
+        if (selected != null) side == selected else sides.size == 2 || side in sides
+    val phases = rally.phases.orEmpty().filter { visible(it.side) }
+    val speeds = rally.estimatedSpeeds.orEmpty().filter { visible(it.side) }
+    var showPhases by rememberSaveable(rally.id, selected) { mutableStateOf(false) }
+    var showSpeeds by rememberSaveable(rally.id, selected) { mutableStateOf(false) }
     if (phases.isNotEmpty()) {
-        Text("动作阶段", style = MaterialTheme.typography.titleSmall)
-        phases.forEach { phase ->
+        TextButton({ showPhases = !showPhases }, Modifier.fillMaxWidth()) {
+            Text("动作阶段 · ${phases.size} 条 · ${if (showPhases) "收起" else "查看明细"}")
+        }
+        if (showPhases) phases.forEach { phase ->
             val frame = if (phase.startFrame != null && phase.endFrame != null)
-                " · 接口帧号 ${phase.startFrame}–${phase.endFrame}" else ""
-            Text("${sideLabel(phase.side)} · ${phaseLabel(phase.phase.orEmpty())}$frame", color = Muted)
+                " · 帧范围 ${phase.startFrame}–${phase.endFrame}" else " · 帧范围缺失"
+            Text("${sideLabel(phase.side)} · ${phase.phase?.let(::phaseLabel) ?: "阶段待核"}$frame", color = Muted)
         }
     }
-    val speeds = rally.estimatedSpeeds.orEmpty().filter { it.side in allowed && it.eligibility != "not_eligible" }
     if (speeds.isNotEmpty()) {
-        Text("离拍速度 · 实验估计", style = MaterialTheme.typography.titleSmall)
-        speeds.forEach { speed ->
-            val frame = speed.frame?.let { " · 接口帧号 $it" }.orEmpty()
-            Text("${sideLabel(speed.side)} · ${metricText(speed.kmh, "km/h")}$frame", color = Muted)
+        TextButton({ showSpeeds = !showSpeeds }, Modifier.fillMaxWidth()) {
+            Text("离拍速度 · 实验估计 · ${speeds.size} 条 · ${if (showSpeeds) "收起" else "查看明细"}")
+        }
+        if (showSpeeds) speeds.forEach { speed ->
+            val frame = speed.frame?.let { " · 第 ${it} 帧" } ?: " · 帧号缺失"
+            val measured = if (speed.eligibility == "not_eligible") "不可分析" else metricText(speed.kmh, "km/h")
+            Text("${sideLabel(speed.side)} · $measured$frame", color = Muted)
         }
     }
 }

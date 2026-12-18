@@ -52,7 +52,12 @@ internal data class RealReport(
             id, revision, scope, mediaUrl(base, media), players.map(PlayerDto::model), rallies.map(RallyDto::model),
             evidence.map(EvidenceDto::model), cards.map(CardDto::model), identityConfirmed, calibration,
             analysisVideo?.let { optionalMedia(base, it) },
-            charts.map { (name, url) -> ReportChart(name, optionalMedia(base, url)) },
+            charts.map { (name, url) ->
+                // Only these two legacy keys have an explicit meaning in the integration handoff.
+                ReportChart(name, optionalMedia(base, url),
+                    side = "near".takeIf { name == "player_near_standardized_halfcourt_heatmap" },
+                    rallyId = "001".takeIf { name == "player_rally_001_topdown_trajectory" && rallies.any { it.id == "001" } })
+            },
             strokes, initiative, initiativeBySide, shuttleAvgPxS,
         )
     }

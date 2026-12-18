@@ -67,6 +67,7 @@ data class AnalysisTask(
     @param:Json(name = "file_name") val fileName: String? = null,
     @param:Json(name = "created_at") val createdAt: Long? = null,
     val parameters: AnalysisRequest? = null,
+    val revision: Int? = null,
 ) {
     val active: Boolean get() = status == "queued" || status == "running"
 }

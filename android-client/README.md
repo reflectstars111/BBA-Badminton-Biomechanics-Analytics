@@ -64,6 +64,19 @@ HTTP 模拟服务支持 `partial`、`empty`、`rejected`、`failed` 场景，真
 
 ## 真实端到端流程
 
+### 已有任务只读联调（Debug JVM）
+
+收到团队的私发凭据 Markdown 和联调 ZIP 后，设置以下两个本机文件路径，再手动运行指定测试。常规构建及其他测试无需这些输入。
+
+```powershell
+$env:BBA_INTEGRATION_CREDENTIALS = '<本机凭据 Markdown 路径>'
+$env:BBA_INTEGRATION_ARCHIVE = '<本机联调 ZIP 路径>'
+.\gradlew.bat :app:testDebugUnitTest --tests '*ExistingReportIntegrationTest'
+Remove-Item Env:BBA_INTEGRATION_CREDENTIALS, Env:BBA_INTEGRATION_ARCHIVE
+```
+
+入口使用生产 Kotlin 网络层和 Moshi，先解析随包基准样例，随后访问已有任务、验证媒体分段及身份隔离、对 A 的近端报告提问一次并撤销本次会话。测试输出仅记录脱敏步骤和统计结果。务必使用已获授权的团队测试环境。文件、凭据及真实报告始终保留在仓库之外。
+
 进入“我的”切换测试环境并登录。选取一段已授权的单打 MP4、MOV、MKV 或 AVI，确认素材类型、机位和上传说明。上传进度走实际文件字节，100% 后等待服务器转码。检查代表帧和拍摄质量、必要时换帧，用画布或数值修正四角，确认后提交。可关闭 App，再以原账号登录，从首页恢复尚未确认的提交或直接打开已保存任务。后台停止详情轮询，返回后查询实际进度。
 
 恢复请求复用原幂等键。服务器首次接收请求后发生断网，使用“恢复未确认的提交”。存在任务 ID 时只查询该任务。上传取消只能结束当前客户端等待，已传数据是否被处理取决于服务端。新选片和上传中的草稿仅在当前客户端流程保留，提交参数、幂等键和任务 ID 已有持久化。标定失败且原上传和参数可用时，可从拒绝任务返回标定，按原素材参数取代表帧，重新确认后提交。原上传失效时可更换录像。

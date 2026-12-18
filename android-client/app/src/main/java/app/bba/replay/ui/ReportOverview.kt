@@ -134,8 +134,10 @@ internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: 
                         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(chartTitle(item), style = MaterialTheme.typography.titleSmall)
-                                Text(if (item.side in sides) "图表归属 · ${sideLabel(item.side)}" else "报告级图表",
+                                Text(chartAttribution(item),
                                     color = Muted, style = MaterialTheme.typography.labelSmall)
+                                if (chartTitle(item) == "运动图表") Text(item.name, color = Muted,
+                                    style = MaterialTheme.typography.labelSmall)
                             }
                             Text("放大查看", color = Lime, style = MaterialTheme.typography.labelMedium)
                         }
@@ -176,7 +178,7 @@ private fun MovementMetric(
     val values = players.map { player ->
         value(player)?.takeIf { it.isFinite() && it >= 0 && (!fraction || it <= 1) && player.eligibility != "not_eligible" }
     }
-    val largest = if (fraction) 1.0 else values.filterNotNull().maxOrNull() ?: 0.0
+    val largest = movementBarScale(players.map(PlayerMetric::side), values, fraction)
     Card(Modifier.fillMaxWidth().padding(top = 8.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -188,7 +190,10 @@ private fun MovementMetric(
                     fraction -> percentage(measured)
                     else -> metricText(measured, unit)
                 }
-                StatBar(sideLabel(player.side), formatted, measured?.let { if (largest > 0) it / largest else 0.0 },
+                StatBar(sideLabel(player.side), formatted,
+                    if (measured != null && largest != null) {
+                        if (largest > 0) measured / largest else 0.0
+                    } else null,
                     sideColor(player.side)) {
                     onDetail("$label · ${sideLabel(player.side)}\n$formatted" + (player.reason?.let { "\n$it" }.orEmpty()))
                 }
@@ -196,6 +201,11 @@ private fun MovementMetric(
         }
     }
 }
+
+internal fun movementBarScale(sides: List<String>, values: List<Double?>, fraction: Boolean): Double? =
+    if (fraction) 1.0
+    else values.filterNotNull().maxOrNull()
+        ?.takeIf { sides.zip(values).filter { it.second != null }.map { it.first }.distinct().size >= 2 }
 
 @Composable
 private fun StrokeChart(report: ReplayReport, onDetail: (String) -> Unit) {

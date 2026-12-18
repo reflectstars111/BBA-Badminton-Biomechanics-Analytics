@@ -24,9 +24,10 @@ internal data class RallyDto(
     val events: List<EventDto>? = null,
     val phases: List<PhaseDto>? = null,
     @param:Json(name = "estimated_speeds") val estimatedSpeeds: List<SpeedDto>? = null,
+    val quality: RallyQuality? = null,
 ) {
     fun model() = Rally(id, startMs, durationMs, startFrame, endFrame, fps,
-        events?.map(EventDto::model), phases?.map(PhaseDto::model), estimatedSpeeds?.map(SpeedDto::model))
+        events?.map(EventDto::model), phases?.map(PhaseDto::model), estimatedSpeeds?.map(SpeedDto::model), quality)
 }
 
 internal data class PhaseDto(

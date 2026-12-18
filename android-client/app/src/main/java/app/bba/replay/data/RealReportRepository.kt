@@ -7,6 +7,7 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Path
+import retrofit2.http.Query
 
 class RealReportRepository internal constructor(private val connection: RealConnection) : ReportRepository {
     constructor(base: HttpUrl, token: () -> String?) : this(RealConnection(base, token))
@@ -24,6 +25,9 @@ class RealReportRepository internal constructor(private val connection: RealConn
 internal interface RealReportApi {
     @GET("analyses/{id}/report")
     suspend fun report(@Path("id") id: String): Response<RealReport>
+    @GET("analyses/{id}/seek")
+    suspend fun seek(@Path("id") id: String, @Query("from_track") track: String,
+        @Query("time_ms") timeMs: Long): Response<VideoSeek>
     @POST("analyses/{id}/questions")
     suspend fun ask(@Path("id") id: String, @Body request: QuestionBody): Response<RealAnswer>
 }
@@ -45,6 +49,8 @@ internal data class RealReport(
     val rallies: List<RallyDto>,
     val evidence: List<EvidenceDto>,
     @param:Json(name = "coach_cards") val cards: List<CardDto>,
+    @param:Json(name = "chart_metadata") val chartMetadata: List<ChartMetadataDto>? = null,
+    val timeline: VideoTimeline? = null,
 ) {
     fun model(base: HttpUrl, expectedId: String): ReplayReport {
         if (id != expectedId || revision < 1) throw ProtocolFailure()
@@ -53,12 +59,21 @@ internal data class RealReport(
             evidence.map(EvidenceDto::model), cards.map(CardDto::model), identityConfirmed, calibration,
             analysisVideo?.let { optionalMedia(base, it) },
             charts.map { (name, url) ->
+                val metadata = chartMetadata?.firstOrNull { it.key == name }
+                if (metadata != null) {
+                    val rally = metadata.rallyId?.takeIf { id -> metadata.scope == "rally" && rallies.any { it.id == id } }
+                    val scope = if (rally != null) "rally" else metadata.scope?.takeIf { it == "match" } ?: "unknown"
+                    return@map ReportChart(name, optionalMedia(base, metadata.url ?: url),
+                        side = metadata.side?.takeIf { it in setOf("near", "far", "both", "none", "unknown") } ?: "unknown",
+                        rallyId = rally, scope = scope, metric = metadata.metric)
+                }
                 // Only these two legacy keys have an explicit meaning in the integration handoff.
                 ReportChart(name, optionalMedia(base, url),
                     side = "near".takeIf { name == "player_near_standardized_halfcourt_heatmap" },
                     rallyId = "001".takeIf { name == "player_rally_001_topdown_trajectory" && rallies.any { it.id == "001" } })
             },
             strokes, initiative, initiativeBySide, shuttleAvgPxS,
+            videoTimeline = timeline?.copy(segments = timeline.segments.filter { segment -> rallies.any { it.id == segment.rallyId } }),
         )
     }
 }
@@ -70,11 +85,15 @@ internal data class RealAnswer(
     val revision: Int,
     @param:Json(name = "evidence_ids") val evidenceIds: List<String>,
     val evidence: List<EvidenceDto>,
+    val engine: String? = null,
+    val model: String? = null,
+    @param:Json(name = "fallback_reason") val fallbackReason: String? = null,
 ) {
     fun model(report: ReplayReport): CoachAnswer {
         if (revision != report.revision) throw RevisionFailure()
         if (mode == "mock" || sampleSize < 0) throw ProtocolFailure()
-        return CoachAnswer(answer, sampleSize, answerEvidence(evidenceIds, evidence.map(EvidenceDto::model), report), mode, revision)
+        return CoachAnswer(answer, sampleSize, answerEvidence(evidenceIds, evidence.map(EvidenceDto::model), report),
+            mode, revision, engine, model, fallbackReason)
     }
 }
 

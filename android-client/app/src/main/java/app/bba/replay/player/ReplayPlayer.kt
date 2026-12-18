@@ -33,6 +33,8 @@ import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import app.bba.replay.R
+import app.bba.replay.data.VideoTimeline
+import app.bba.replay.data.mapTime
 import kotlinx.coroutines.delay
 import okhttp3.OkHttpClient
 import java.util.Locale
@@ -60,6 +62,7 @@ internal interface ReplayControls {
     val failed: Boolean
     val speed: Float
     fun selectTrack(target: VideoTrack)
+    fun selectTrackIndependently(target: VideoTrack) = selectTrack(target)
     fun seekSource(target: Long)
     fun playSourceWindow(window: ReplayWindow)
     fun canSeekSource(target: Long): Boolean
@@ -74,6 +77,7 @@ internal class ReplaySession(
     private val sourceUrl: String,
     private val analysisUrl: String?,
     restored: ReplayBookmark,
+    private val timeline: () -> VideoTimeline? = { null },
 ) : ReplayControls {
     override var track by mutableStateOf(restored.track.takeIf { analysisUrl != null } ?: VideoTrack.SOURCE)
         private set
@@ -81,7 +85,8 @@ internal class ReplaySession(
         private set
     private var sourceBookmark by mutableLongStateOf(restored.sourceMs)
     private var analysisBookmark = restored.analysisMs
-    override val sourcePosition: Long get() = if (track == VideoTrack.SOURCE) position else sourceBookmark
+    override val sourcePosition: Long get() = if (track == VideoTrack.SOURCE) position
+        else timeline().mapTime(false, position).sourceMs ?: sourceBookmark
     override val hasAnalysis: Boolean get() = analysisUrl != null
     override var position by mutableLongStateOf(0L)
         private set
@@ -144,6 +149,20 @@ internal class ReplaySession(
     }
 
     override fun selectTrack(target: VideoTrack) {
+        if (track == target || (target == VideoTrack.ANALYSIS && analysisUrl == null)) return
+        val mapping = timeline()
+        if (mapping?.status != "verified") {
+            selectTrackIndependently(target)
+            return
+        }
+        val mapped = mapping.mapTime(track == VideoTrack.SOURCE, player.currentPosition.coerceAtLeast(0))
+        val time = if (target == VideoTrack.SOURCE) mapped.sourceMs else mapped.analysisMs
+        if (!mapped.mapped || time == null) return
+        saveCurrentTrack()
+        selectMedia(target, time)
+    }
+
+    override fun selectTrackIndependently(target: VideoTrack) {
         if (track == target || (target == VideoTrack.ANALYSIS && analysisUrl == null)) return
         saveCurrentTrack()
         selectMedia(target, if (target == VideoTrack.SOURCE) sourceBookmark else analysisBookmark)
@@ -226,14 +245,16 @@ internal fun rememberReplaySession(
     client: OkHttpClient,
     restored: ReplayBookmark,
     localDemo: Boolean = false,
+    timeline: VideoTimeline? = null,
     onSave: (ReplayBookmark) -> Unit,
 ): ReplaySession {
     val context = LocalContext.current.applicationContext
     val owner = LocalLifecycleOwner.current
     val save by rememberUpdatedState(onSave)
+    val currentTimeline by rememberUpdatedState(timeline)
     require(!localDemo || (BuildConfig.DEBUG && sourceUrl == "asset:///report-demo/demo.mp4" && analysisUrl == null))
     val session = remember(context, sourceUrl, analysisUrl, client, localDemo) {
-        ReplaySession(createPlayer(context, client, localDemo), sourceUrl, analysisUrl, restored)
+        ReplaySession(createPlayer(context, client, localDemo), sourceUrl, analysisUrl, restored) { currentTimeline }
     }
 
     DisposableEffect(session, owner) {

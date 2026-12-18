@@ -129,10 +129,13 @@ internal fun ReplayReport.canShowEvidence(entry: Evidence): Boolean =
     scope == "dual_side" || (availableSides().isNotEmpty() && entry.events.all { it.side in availableSides() })
 
 internal fun ReplayReport.visibleCharts(): List<ReportChart> =
-    if (scope == "dual_side") charts else charts.filter { it.side in availableSides() }
+    if (scope == "dual_side") charts else charts.filter {
+        it.side in availableSides() || (it.scope != null &&
+            it.side in setOf("both", "none", "unknown"))
+    }
 
 internal fun ReplayReport.hasUnassignedCharts(): Boolean =
-    availableSides().size == 1 && charts.any { it.side !in listOf("near", "far") }
+    availableSides().size == 1 && charts.any { it.scope == null && it.side !in listOf("near", "far") }
 
 internal fun ReplayReport.usesSingleSideSummary(): Boolean = !localDemo && availableSides().size == 1
 

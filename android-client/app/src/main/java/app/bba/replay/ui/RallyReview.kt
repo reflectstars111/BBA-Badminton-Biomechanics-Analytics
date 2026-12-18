@@ -20,10 +20,12 @@ import androidx.compose.ui.unit.dp
 import app.bba.replay.data.*
 import app.bba.replay.player.*
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: ReplayControls, initialPanel: Int = 0, initialItem: Int = 0) {
+internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: ReplayControls,
+    mediaClient: OkHttpClient, initialPanel: Int = 0, initialItem: Int = 0) {
     var panel by rememberSaveable { mutableIntStateOf(initialPanel) }
     var selectedRally by rememberSaveable { mutableStateOf<String?>(null) }
     var sideFilter by rememberSaveable { mutableStateOf<String?>(null) }
@@ -31,6 +33,8 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
     var opener by rememberSaveable { mutableStateOf<String?>(null) }
     var outcome by rememberSaveable { mutableStateOf<TurnOutcome?>(null) }
     var openWindow by rememberSaveable { mutableStateOf<String?>(null) }
+    var chart by remember(report.id, report.revision) { mutableStateOf<ReportChart?>(null) }
+    val rallyCharts = remember(report) { report.visibleCharts().filter { it.rallyId != null }.groupBy(ReportChart::rallyId) }
 
     val rallyList = rememberLazyListState(initialFirstVisibleItemIndex = initialItem.takeIf { initialPanel == 0 } ?: 0)
     val turnList = rememberLazyListState(initialFirstVisibleItemIndex = initialItem.takeIf { initialPanel == 1 } ?: 0)
@@ -75,7 +79,6 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
                         playing == null -> "回合间隔"
                         else -> "原片位置在第 ${rallies.indexOf(playing) + 1} 回合"
                     }, color = Muted)
-                    Text("回合质量暂未提供。", color = Muted, style = MaterialTheme.typography.labelSmall)
                     SideFilters(report.availableSides(), selectedSide, { sideFilter = it }, "全部拍次")
                     if (rallies.isEmpty()) Text("暂无可复盘回合。", color = Muted)
                 }
@@ -105,6 +108,10 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
                             }
                             Text("${rally.durationMs.takeIf { it > 0 }?.let(::clockText) ?: "时长缺失"} · $samples",
                                 color = Muted, style = MaterialTheme.typography.bodySmall)
+                            RallyObservations(rally.quality)
+                            rallyCharts[rally.id].orEmpty().forEach { item ->
+                                ReportChartEntry(item) { chart = item }
+                            }
                             if (opened == rally.id) {
                                 val events = timelines[rally.id].orEmpty()
                                 val displayed = events.withIndex().filter { selectedSide == null || it.value.shot.side == selectedSide }
@@ -120,6 +127,50 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
                 }
             }
         }
+    }
+    chart?.takeIf { it in report.visibleCharts() }?.let { ReportChartDialog(it, mediaClient) { chart = null } }
+}
+
+@Composable
+private fun RallyObservations(quality: RallyQuality?) {
+    if (quality == null) {
+        Text("观测完整性 · 未提供", color = Muted, style = MaterialTheme.typography.labelSmall)
+        return
+    }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val grade = when (quality.grade) {
+        "good" -> "良好"
+        "review" -> "建议复核"
+        "poor" -> "较低"
+        "unavailable" -> "不可评估"
+        else -> "未提供"
+    }
+    val score = quality.score?.takeIf { it in 0..100 }?.let { "$it/100" } ?: "未提供"
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("观测完整性 · $score · $grade", Modifier.weight(1f),
+            style = MaterialTheme.typography.titleSmall)
+        TextButton({ expanded = !expanded }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+            Text(if (expanded) "收起" else "详情")
+        }
+    }
+    val reasons = quality.reasons.orEmpty().filter { it.isNotBlank() }
+    if (reasons.isEmpty()) Text("原因未提供", color = Muted, style = MaterialTheme.typography.bodySmall)
+    else reasons.forEach { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
+    if (expanded) {
+        listOf("near" to "近端", "far" to "远端", "shuttle" to "羽毛球").forEach { (key, label) ->
+            val value = quality.coverage?.get(key)?.takeIf { it.isFinite() && it in 0.0..1.0 }
+            Text("$label 有效观测覆盖率 · ${value?.let(::percentage) ?: "未提供"}", color = Muted)
+        }
+        val confidence = when (quality.confidence) {
+            "high" -> "高"
+            "medium" -> "中"
+            "low" -> "低"
+            "unknown" -> "未知"
+            else -> "未提供"
+        }
+        Text("观测置信等级 · $confidence", color = Muted)
+        Text("标定 · ${when (quality.calibrationOk) { true -> "通过"; false -> "未通过"; null -> "未提供" }}", color = Muted)
+        Text("分数反映原始观测覆盖完整性。", color = Muted, style = MaterialTheme.typography.labelSmall)
     }
 }
 

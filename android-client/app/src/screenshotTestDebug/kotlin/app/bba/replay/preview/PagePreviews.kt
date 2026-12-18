@@ -240,16 +240,31 @@ fun Page21SmallCalibration() = CalibrationPreview(true)
 @Composable
 fun Page22LandscapeReview() = PreviewReport(tab = 1, initialItem = 1)
 
+@PreviewTest
+@PhonePreview
+@Composable
+fun Page23RallyQuality() = PreviewReport(tab = 1, initialItem = 1, collapsed = true, metadata = true)
+
 @Composable
 private fun PreviewReport(
     tab: Int, single: Boolean = false, initialPanel: Int = 0, summary: Boolean = false, initialItem: Int = 0,
     collapsed: Boolean = false, online: Boolean = false, answered: Boolean = false,
-    initialClip: String? = null, coachOffsetDp: Int = 0,
+    initialClip: String? = null, coachOffsetDp: Int = 0, metadata: Boolean = false,
 ) = PreviewFrame {
     val repository = remember { LocalReportExamples() }
-    val report = remember(single, summary, online, answered) {
+    val report = remember(single, summary, online, answered, metadata) {
         val sample = sampleReport(single)
         when {
+            metadata -> sample.copy(
+                title = "回合质量 · 构造预览",
+                demoNotice = "构造数据 · 未连接线上服务",
+                rallies = sample.rallies.map { rally -> rally.copy(quality = RallyQuality(
+                    68, "review", "medium", mapOf("near" to 0.91, "far" to 0.68, "shuttle" to 0.83),
+                    listOf("构造示例：远端有效观测覆盖率为 68%"), true,
+                )) },
+                charts = sample.charts + ReportChart("preview_rally_trajectory", null, side = "both",
+                    rallyId = sample.rallies.first().id, scope = "rally", metric = "trajectory"),
+            )
             summary -> sample.copy(
                 id = "preview_single", localDemo = false, cards = emptyList(),
                 charts = listOf(ReportChart("chart", "https://test.example.invalid/api/v1/media/chart.png")),
@@ -273,6 +288,7 @@ private fun PreviewReport(
         if (answered) listOf(CoachTurn(1L, "near", DROP_QUESTION, waiting = false, answer = CoachAnswer(
             "构造讲解：近端吊球后，远端以网前小球回应，第三拍转为受压。",
             1, listOf(report.evidence.first { it.id == "demo-lost" }), mode = "preview", revision = report.revision,
+            engine = "rules", fallbackReason = "invalid_output",
         ))) else emptyList()
     }
     val playback = remember(report) { StaticPlayback(report.analysisVideoUrl != null) }

@@ -37,7 +37,8 @@ internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: 
     val activePlayers = remember(report) { report.players.filter { it.side in sides } }
     val stats = remember(report) { rallyStats(report.rallies) }
     val validRallies = remember(report) { report.rallies.filter { it.endMs() != null }.sortedBy(Rally::startMs) }
-    val visibleCharts = remember(report) { report.visibleCharts() }
+    val visibleCharts = remember(report) { report.visibleCharts().filter { it.rallyId == null } }
+    val hasRallyCharts = remember(report) { report.visibleCharts().any { it.rallyId != null } }
     var chart by remember { mutableStateOf<ReportChart?>(null) }
 
     LazyColumn(state = rememberLazyListState(initialFirstVisibleItemIndex = initialItem), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
@@ -127,23 +128,10 @@ internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: 
             if (report.hasUnassignedCharts()) {
                 Text("图表未标明近端或远端，暂不展示。", color = Muted)
             }
-            if (visibleCharts.isEmpty() && !report.hasUnassignedCharts()) Text("当前分析范围暂无运动图表。", color = Muted)
-            if (visibleCharts.isNotEmpty()) {
-                visibleCharts.forEach { item ->
-                    OutlinedCard(onClick = { chart = item }, Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(chartTitle(item), style = MaterialTheme.typography.titleSmall)
-                                Text(chartAttribution(item),
-                                    color = Muted, style = MaterialTheme.typography.labelSmall)
-                                if (chartTitle(item) == "运动图表") Text(item.name, color = Muted,
-                                    style = MaterialTheme.typography.labelSmall)
-                            }
-                            Text("放大查看", color = Lime, style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
-            }
+            if (hasRallyCharts) Text("回合专属图表可在回合复盘中查看。", color = Muted)
+            if (visibleCharts.isEmpty() && !hasRallyCharts && !report.hasUnassignedCharts())
+                Text("当前分析范围暂无运动图表。", color = Muted)
+            visibleCharts.forEach { item -> ReportChartEntry(item) { chart = item } }
         }
     }
     detail?.let { value ->

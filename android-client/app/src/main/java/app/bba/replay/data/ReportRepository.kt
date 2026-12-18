@@ -22,6 +22,7 @@ data class ReplayReport(
     val title: String? = null,
     val demoNotice: String? = null,
     val localDemo: Boolean = false,
+    val videoTimeline: VideoTimeline? = null,
 )
 
 data class PlayerMetric(
@@ -39,6 +40,7 @@ data class Rally(
     val events: List<Shot>? = null,
     val phases: List<MotionPhase>? = null,
     val estimatedSpeeds: List<EstimatedSpeed>? = null,
+    val quality: RallyQuality? = null,
 )
 
 data class Shot(
@@ -61,10 +63,12 @@ data class Initiative(
 data class ReportChart(
     val name: String, val url: String?, val demoAsset: String? = null,
     val side: String? = null, val rallyId: String? = null,
+    val scope: String? = null, val metric: String? = null,
 )
 data class CoachAnswer(
     val text: String, val sampleSize: Int, val evidence: List<Evidence>,
     val mode: String? = null, val revision: Int? = null,
+    val engine: String? = null, val model: String? = null, val fallbackReason: String? = null,
 )
 
 internal fun answerEvidence(ids: List<String>, supplied: List<Evidence>, report: ReplayReport): List<Evidence> {

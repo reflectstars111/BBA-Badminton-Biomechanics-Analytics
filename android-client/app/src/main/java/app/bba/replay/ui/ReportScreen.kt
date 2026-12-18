@@ -45,6 +45,7 @@ internal fun ReportScreen(
         report.sourceUrl, report.analysisVideoUrl, repository.mediaClient,
         ReplayBookmark(if (analysisSelected) VideoTrack.ANALYSIS else VideoTrack.SOURCE, sourceMs, analysisMs, speed),
         localDemo = report.localDemo,
+        timeline = report.videoTimeline,
     ) {
         sourceMs = it.sourceMs
         analysisMs = it.analysisMs
@@ -167,12 +168,32 @@ internal fun ReportPage(
             val video: @Composable (Boolean, Boolean) -> Unit = { full, bounded ->
                 Column(Modifier.fillMaxWidth().then(if (bounded) Modifier.fillMaxHeight() else Modifier)) {
                     if (session.hasAnalysis) {
+                        val mapping = report.videoTimeline
+                        val linked by remember(mapping, session) {
+                            derivedStateOf { mapping.mapTime(session.track == VideoTrack.SOURCE, session.position).mapped }
+                        }
                         Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(session.track == VideoTrack.SOURCE, { session.selectTrack(VideoTrack.SOURCE) },
                                 label = { Text("原片") })
                             FilterChip(session.track == VideoTrack.ANALYSIS, { session.selectTrack(VideoTrack.ANALYSIS) },
                                 label = { Text("分析成片") })
+                            if (mapping?.status == "verified") {
+                                TextButton({
+                                    session.selectTrackIndependently(if (session.track == VideoTrack.SOURCE)
+                                        VideoTrack.ANALYSIS else VideoTrack.SOURCE)
+                                }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("独立切换") }
+                            }
                         }
+                        val mappingText = when {
+                            linked -> "已验证联动 · 切换定位对应画面"
+                            mapping?.status == "verified" -> "${mapping.reason ?: "此时间点没有对应画面"} · 保留当前位置"
+                            else -> "${mapping?.reason ?: "未提供已验证的时间映射"} · 各轨独立播放"
+                        }
+                        Text(mappingText, Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall, color = Muted)
+                    } else if (report.videoTimeline != null) {
+                        Text(report.videoTimeline.reason ?: "当前没有可用分析成片", Modifier.padding(horizontal = 12.dp),
+                            color = Muted, style = MaterialTheme.typography.labelSmall)
                     }
                     Box(if (bounded) Modifier.weight(1f) else Modifier.clip(RoundedCornerShape(12.dp))) {
                         ReplayPlayer(session, full,
@@ -216,7 +237,7 @@ internal fun ReportPage(
                         savedTabs.SaveableStateProvider("${report.id}/${report.revision}/${report.scope}/$tab") {
                             when (tab) {
                                 0 -> ReportOverview(report, session.sourceDuration, mediaClient, initialBodyItem)
-                                1 -> RallyReview(report, rallies, session, initialRallyPanel, initialBodyItem)
+                                1 -> RallyReview(report, rallies, session, mediaClient, initialRallyPanel, initialBodyItem)
                                 2 -> CoachTab(report, state, session, ask, retry, switch, refresh, initialBodyItem,
                                     initialCoachClip, initialCoachOffsetPx)
                             }

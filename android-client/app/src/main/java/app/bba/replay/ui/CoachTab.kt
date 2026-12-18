@@ -150,8 +150,14 @@ internal fun CoachTab(
                         }
                     }
                     turn.answer?.let { answer ->
-                        Text("${sideLabel(turn.side)} · 教练回答 · 样本数 ${answer.sampleSize}",
+                        Text("${sideLabel(turn.side)} · ${coachEngineLabel(answer.engine)} · 样本数 ${answer.sampleSize}",
                             color = Muted, style = MaterialTheme.typography.labelMedium)
+                        if (answer.engine == "llm" && !answer.model.isNullOrBlank()) {
+                            Text("模型 · ${answer.model}", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        }
+                        coachFallbackLabel(answer.fallbackReason)?.let {
+                            Text(it, color = Muted, style = MaterialTheme.typography.bodySmall)
+                        }
                         Text(plainCoachText(answer.text).ifBlank { "暂无教练回答。" })
                         val windows = answer.evidence.filter(report::canShowEvidence).mapNotNull { clip ->
                             resolveEvidence(clip, report.rallies, session.sourceDuration)?.let { clip to it }
@@ -253,4 +259,19 @@ private fun PracticeBlock(label: String, detail: String, local: Boolean) {
 private fun plainCoachText(text: String): String = text.lineSequence().joinToString("\n") {
     it.replace(Regex("^#{1,6}\\s+"), "").replace("**", "").replace("&#x27;", "'")
         .replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
+internal fun coachEngineLabel(engine: String?): String = when (engine) {
+    "llm" -> "模型辅助回答"
+    "rules" -> "规则检索回答"
+    else -> "教练回答"
+}
+
+internal fun coachFallbackLabel(reason: String?): String? = when (reason) {
+    "no_evidence" -> "没有匹配证据"
+    "busy" -> "模型服务繁忙，已返回可用检索内容"
+    "timeout" -> "模型响应超时，已返回可用检索内容"
+    "model_unavailable" -> "模型暂不可用，已返回可用检索内容"
+    "invalid_output" -> "模型输出未通过检查，已返回可用检索内容"
+    else -> null
 }

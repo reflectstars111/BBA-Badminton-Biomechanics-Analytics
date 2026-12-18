@@ -33,6 +33,9 @@ import okhttp3.OkHttpClient
 internal fun chartTitle(chart: ReportChart): String {
     val name = chart.name
     val title = when {
+        chart.metric == "heatmap" -> "球场热力图"
+        chart.metric == "trajectory" && chart.rallyId != null -> "回合移动轨迹"
+        chart.metric == "trajectory" -> "移动轨迹"
         name == "player_movement_topdown" -> "全场移动轨迹"
         name == "player_standardized_fullcourt_split_compare" -> "全场站位对比"
         name == "player_near_standardized_halfcourt_heatmap" -> "标准化半场热力图"
@@ -52,9 +55,34 @@ internal fun chartTitle(chart: ReportChart): String {
 }
 
 internal fun chartAttribution(chart: ReportChart): String = listOfNotNull(
-    chart.side?.takeIf { it in setOf("near", "far") }?.let { "图表归属 · ${sideLabel(it)}" },
-    chart.rallyId?.let { "回合 $it" },
+    when (chart.side) {
+        "near", "far" -> "图表归属 · ${sideLabel(chart.side)}"
+        "both" -> "双端"
+        "none" -> "非选手指标"
+        "unknown" -> "端别未标明"
+        else -> null
+    },
+    chart.rallyId?.let { "回合 $it" } ?: when (chart.scope) {
+        "match" -> "全场图表"
+        "unknown" -> "报告级图表"
+        else -> null
+    },
 ).joinToString(" · ").ifEmpty { "报告级图表 · 端别未标明" }
+
+@Composable
+internal fun ReportChartEntry(chart: ReportChart, open: () -> Unit) {
+    OutlinedCard(onClick = open, Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                val title = chartTitle(chart)
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(chartAttribution(chart), color = Muted, style = MaterialTheme.typography.labelSmall)
+                if (title == "运动图表") Text(chart.name, color = Muted, style = MaterialTheme.typography.labelSmall)
+            }
+            Text("放大查看", color = Lime, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
 
 @Composable
 internal fun ReportChartDialog(chart: ReportChart, client: OkHttpClient, close: () -> Unit) {

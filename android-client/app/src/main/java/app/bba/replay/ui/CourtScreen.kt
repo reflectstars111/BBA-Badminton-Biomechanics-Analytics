@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.input.KeyboardType
@@ -163,11 +164,18 @@ internal fun CourtForm(
     loadingError: String?, submitError: String?, back: () -> Unit, reselect: () -> Unit, load: (Int?) -> Unit,
     onFrameInput: (String) -> Unit, onPoints: (List<Point>) -> Unit, resetView: () -> Unit,
     editPoint: (Int) -> Unit, confirm: () -> Unit, submit: () -> Unit,
+    initialNumbersExpanded: Boolean = false,
 ) {
     val issue = courtIssue(points)
     val ready = !retrying && !submitting && current != null && image != null
+    var numbersExpanded by rememberSaveable(current?.id) { mutableStateOf(initialNumbersExpanded) }
     FlowPage("球场标定", mock, back) {
-        Text("$name  ·  ${options.input.label} / ${options.view.label}")
+        Text(name, style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("${options.input.label} / ${options.view.label}", Modifier.weight(1f), color = Muted,
+                style = MaterialTheme.typography.bodySmall)
+            current?.let { Text("代表帧 ${it.frame}", color = Lime, style = MaterialTheme.typography.labelLarge) }
+        }
         if (recovery != null) {
             MessageCard(recovery.reason ?: "原任务未通过球场标定，请重新确认四角。")
             OutlinedButton(reselect, enabled = !submitting) { Text("更换录像") }
@@ -178,12 +186,11 @@ internal fun CourtForm(
             if (!mock && frame != null) OutlinedButton({ load(null) }) { Text("使用服务器推荐帧") }
         }
         if (current != null && image != null) {
-            Text("代表帧 ${current.frame}", style = MaterialTheme.typography.titleLarge)
             if (recovery != null && current.id != recovery.request.previewId) {
                 Text("已获取新代表帧，请在当前画面重新核对四角。", color = Muted)
             }
             current.captureCheck?.let { Text(it, color = Muted) }
-            current.warnings.forEach { Text(it, color = MaterialTheme.colorScheme.error) }
+            current.warnings.forEach { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             if (mock) Text("模拟服务使用固定代表帧，换帧与拍摄质量检查由真实服务提供。", color = Muted)
             if (!mock) {
                 val frameCount = uploadFrameCount?.takeIf { it > 0 }
@@ -198,38 +205,62 @@ internal fun CourtForm(
                         enabled = !submitting && selected != null && selected != current.frame) { Text("使用此帧") }
                 }
             }
-            key(current.id, request, submitting) {
-                val courtImage = remember(image) { image.asImageBitmap() }
-                CourtEditor(courtImage, current.width, current.height, points, reset) {
-                    if (!submitting) onPoints(it)
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val canvasHeight = (maxWidth * .68f).coerceIn(190.dp, 320.dp)
+                key(current.id, request, submitting) {
+                    val courtImage = remember(image) { image.asImageBitmap() }
+                    CourtEditor(courtImage, current.width, current.height, points, reset, canvasHeight) {
+                        if (!submitting) onPoints(it)
+                    }
                 }
             }
-            Text("轻点添加角点。拖动角点微调，双指缩放，拖动画布空白处平移。", color = Muted)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(resetView, enabled = !submitting) { Text("重置视图") }
-                OutlinedButton({
-                    onPoints(courtPoints(current.reference))
-                }, enabled = current.reference != null && !submitting) { Text("恢复推荐") }
+            Text("轻点添角 · 拖动微调 · 双指缩放 · 空白处平移", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(resetView, enabled = !submitting, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("重置视图") }
+                TextButton({ onPoints(courtPoints(current.reference)) }, enabled = current.reference != null && !submitting,
+                    contentPadding = PaddingValues(horizontal = 4.dp)) { Text("恢复推荐") }
+                TextButton({ onPoints(emptyList()) }, enabled = !submitting,
+                    contentPadding = PaddingValues(horizontal = 4.dp)) { Text("清空重画") }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({
-                    onPoints(emptyList())
-                }, enabled = !submitting) { Text("清空重画") }
-                if (!mock && frame != null) OutlinedButton({ load(null) }, enabled = !submitting) { Text("推荐帧") }
-            }
-            points.forEachIndexed { index, point ->
-                TextButton({ editPoint(index) }, enabled = !submitting) {
-                    Text("${CORNER_LABELS[index]}  ${decimal(point.x)}, ${decimal(point.y)}  编辑")
+            if (!mock && frame != null) TextButton({ load(null) }, enabled = !submitting) { Text("使用推荐帧") }
+            Text(if (confirmed) "四角已确认" else issue ?: "已标出 ${points.size}/4 个角点，请核对外边线。",
+                color = if (issue != null) MaterialTheme.colorScheme.error else Lime,
+                style = MaterialTheme.typography.bodySmall)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (confirmed) {
+                    OutlinedButton(confirm, Modifier.weight(1f), enabled = false) { Text("四角已确认") }
+                    Button(submit, Modifier.weight(1f), enabled = ready && issue == null) { Text("提交分析") }
+                } else {
+                    Button(confirm, Modifier.weight(1f), enabled = ready && issue == null) { Text("确认四角") }
+                    OutlinedButton(submit, Modifier.weight(1f), enabled = false) { Text("提交分析") }
                 }
             }
-            issue?.let { Text(it, color = Muted) }
             submitError?.let { MessageCard(it) }
             if (submitting) LinearProgressIndicator(Modifier.fillMaxWidth())
-            Button(confirm, Modifier.fillMaxWidth(), enabled = ready && issue == null && !confirmed) {
-                Text(if (confirmed) "四角已确认" else "确认四角")
+            TextButton({ numbersExpanded = !numbersExpanded }, Modifier.fillMaxWidth()) {
+                Text(if (numbersExpanded) "收起角点数值" else "数值微调 · ${points.size} 个角点")
             }
-            OutlinedButton(submit, Modifier.fillMaxWidth(), enabled = ready && confirmed && issue == null) {
-                Text("提交分析")
+            if (numbersExpanded) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                    Column(Modifier.fillMaxWidth().padding(6.dp)) {
+                        points.chunked(2).forEachIndexed { row, values ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                values.forEachIndexed { column, point ->
+                                    val index = row * 2 + column
+                                    TextButton({ editPoint(index) }, Modifier.weight(1f), enabled = !submitting,
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text("${CORNER_LABELS[index]} · 编辑", style = MaterialTheme.typography.labelMedium)
+                                            Text("${decimal(point.x)}, ${decimal(point.y)}", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                                if (values.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                        if (points.isEmpty()) Text("请轻点画布依次添加四角。", Modifier.padding(8.dp), color = Muted)
+                    }
+                }
             }
         }
     }

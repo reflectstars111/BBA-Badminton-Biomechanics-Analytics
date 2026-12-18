@@ -1,6 +1,6 @@
 # BBA Android
 
-版本 0.3.2。使用 Kotlin、Compose 和 Media3，最低 Android 8.0（API 26）。本版将独立离线演示与 HTTP Mock、Test 分开，并为真实单端报告提供确定性数据摘要。Debug 包名为 `app.bba.replay.debug`，可覆盖安装上一批 Debug 包。
+版本 0.4.0。使用 Kotlin、Compose 和 Media3，最低 Android 8.0（API 26）。本版统一深绿色主题，增加报告阅读模式，优化比赛概览、逐拍证据、教练发现与分析流程。Debug 包名为 `app.bba.replay.debug`，可覆盖安装上一批 Debug 包。
 
 ## 打开和构建
 
@@ -47,11 +47,11 @@ HTTP 模拟服务支持 `partial`、`empty`、`rejected`、`failed` 场景，真
 
 ## 报告与复盘
 
-- Offline Demo 首页直接进入两个本地样例；HTTP Mock 的“查看示例报告”保留模拟服务的完整报告及问答。
+- Offline Demo 首页“进入双端复盘”或“查看单端样例”；HTTP Mock 的“查看示例报告”保留模拟服务完整报告及问答。
 - “数据概览”可查看双方移动指标、确认与候选球种次数和占比、回合时长及运动图表。点统计条查看明细，点图表后双指缩放。
 - “回合复盘”支持按场地端查看单拍与动作数据。进入“攻防转折”可筛起手端、球种和第三拍结果，回放整组证据或指定拍次。
 - “AI 教练”按可用端展示问题、发现、关联证据与练习。本地样例展示固定解释，真实单端提供明确标注的报告字段摘要。网络图表缺少端别归属时，单端报告说明原因。
-- 真报告提供分析成片时可在播放器切换。两条视频分别保留位置。点回合、单拍或整组证据会切到原片。媒体访问复用该账号的同源 HTTPS 会话。
+- 播放器默认完整显示，点“收起视频”进入阅读模式（暂停播放），点“展开视频”或定位回合/拍次/证据恢复画面。真报告提供分析成片时可在播放器切换。两条视频分别保留位置。点回合、单拍或整组证据会切到原片。媒体访问复用该账号的同源 HTTPS 会话。
 ## 电脑 Compose 预览
 
 使用与当前 AGP 9.0.1 兼容的 Compose Preview Screenshot Testing 插件 0.0.1-alpha16，按需启用。无需模拟器或手机，首次运行需要下载官方渲染依赖（包含 Layoutlib）。
@@ -60,7 +60,7 @@ HTTP 模拟服务支持 `partial`、`empty`、`rejected`、`failed` 场景，真
 .\gradlew.bat "-Pandroid.experimental.enableScreenshotTest=true" :app:updateDebugScreenshotTest
 ```
 
-预览入口位于 `app/src/screenshotTestDebug/kotlin/app/bba/replay/preview/PagePreviews.kt`，以手机竖屏 393 × 852 dp 调用生产 Compose 页面组件。播放器表面及球场标定代表帧使用明确标记的静态预览状态，其余内容通过真实页面组件呈现。结果默认生成在 `app/src/screenshotTestDebug/reference/`，该目录不纳入版本控制。此任务仅进行布局静态渲染，交互、视频解码和网络行为由真实设备验收。常规 APK 构建无需启用截图插件。
+预览入口位于 `app/src/screenshotTestDebug/kotlin/app/bba/replay/preview/PagePreviews.kt`，保留 17 个原场景并增加在线问答、三拍回答、热力图、小屏标定和横屏复盘 5 个场景，调用生产 Compose 页面组件。重点尺寸为 393 × 852 dp、360 × 800 dp 及横屏 852 × 393 dp。播放器表面及球场标定代表帧使用明确标记的静态预览状态，其余内容通过真实页面组件呈现。结果默认生成在 `app/src/screenshotTestDebug/reference/`，该目录不纳入版本控制。此任务仅进行布局静态渲染，交互、视频解码和网络行为由真实设备验收。常规 APK 构建无需启用截图插件。
 
 ## 真实端到端流程
 

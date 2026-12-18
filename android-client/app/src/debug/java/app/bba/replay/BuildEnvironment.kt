@@ -8,7 +8,7 @@ internal val availableModes = listOf(RunMode.OFFLINE_DEMO, RunMode.HTTP_MOCK, Ru
 internal fun buildDemoEnvironment(mode: RunMode): AppEnvironment? = when (mode) {
     RunMode.OFFLINE_DEMO -> AppEnvironment(
         mode, LocalReportExamples(),
-        localReportExamples = mapOf(DUAL_EXAMPLE to "查看本地双端样例", NEAR_EXAMPLE to "查看本地单端样例"),
+        localReportExamples = mapOf(DUAL_EXAMPLE to "进入双端复盘", NEAR_EXAMPLE to "查看单端样例"),
     )
     RunMode.HTTP_MOCK -> {
         val base = BuildConfig.MOCK_API_URL.toHttpUrl()

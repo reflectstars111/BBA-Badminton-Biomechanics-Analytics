@@ -1,13 +1,20 @@
 package app.bba.replay.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import app.bba.replay.data.*
@@ -25,6 +32,8 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
     var outcome by rememberSaveable { mutableStateOf<TurnOutcome?>(null) }
     var openWindow by rememberSaveable { mutableStateOf<String?>(null) }
 
+    val rallyList = rememberLazyListState(initialFirstVisibleItemIndex = initialItem.takeIf { initialPanel == 0 } ?: 0)
+    val turnList = rememberLazyListState(initialFirstVisibleItemIndex = initialItem.takeIf { initialPanel == 1 } ?: 0)
     val opposition = remember(report) { report.canReviewOpposition() }
     val showPressure = remember(report) { report.hasOppositionData() }
     val selectedSide = sideFilter.takeIf { it in report.availableSides() }
@@ -37,7 +46,7 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
         }
         if (opposition && panel == 1) {
             InitiativePanel(report, session, turnSide, { turnSide = it }, opener, { opener = it },
-                outcome, { outcome = it }, openWindow, { openWindow = it }, initialItem)
+                outcome, { outcome = it }, openWindow, { openWindow = it }, turnList)
         } else {
             val timelines = remember(report) { rallies.associate { it.id to report.timeline(it) } }
             val playing by remember(rallies, session) {
@@ -49,7 +58,7 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
                 derivedStateOf { playing?.let { currentEvent(timelines[it.id].orEmpty(), it.id, session.position) } }
             }
             val opened = playing?.id ?: selectedRally
-            val list = rememberLazyListState(initialFirstVisibleItemIndex = initialItem)
+            val list = rallyList
             val scope = rememberCoroutineScope()
             LaunchedEffect(playing?.id) {
                 val current = playing ?: return@LaunchedEffect
@@ -66,33 +75,36 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
                         playing == null -> "回合间隔"
                         else -> "原片位置在第 ${rallies.indexOf(playing) + 1} 回合"
                     }, color = Muted)
+                    Text("回合质量暂未提供。", color = Muted, style = MaterialTheme.typography.labelSmall)
                     SideFilters(report.availableSides(), selectedSide, { sideFilter = it }, "全部拍次")
                     if (rallies.isEmpty()) Text("暂无可复盘回合。", color = Muted)
                 }
                 itemsIndexed(rallies, key = { _, rally -> rally.id }) { index, rally ->
                     val isCurrent = playing?.id == rally.id
-                    OutlinedCard(Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors(
-                        containerColor = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
-                    )) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("第 ${index + 1} 回合" + if (isCurrent) " · 当前" else "",
-                                style = MaterialTheme.typography.titleMedium)
+                    OutlinedCard(Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, if (isCurrent) Lime else MaterialTheme.colorScheme.outlineVariant),
+                        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("第 ${index + 1} 回合", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                if (isCurrent) Text(" · 当前", color = Lime, style = MaterialTheme.typography.labelMedium)
+                                Spacer(Modifier.weight(1f))
+                                TextButton({
+                                    selectedRally = rally.id
+                                    session.seekSource(rally.startMs)
+                                    scope.launch { list.animateScrollToItem(index + 1) }
+                                }, enabled = rally.endMs() != null && session.canSeekSource(rally.startMs),
+                                    contentPadding = PaddingValues(horizontal = 4.dp)) { Text("定位回合") }
+                            }
                             Text("${clockText(rally.startMs.coerceAtLeast(0))} – ${rally.endMs()?.let(::clockText) ?: "缺失"}",
-                                style = MaterialTheme.typography.bodyMedium)
+                                style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
                             val samples = when {
                                 rally.events != null -> "${timelines[rally.id].orEmpty().size} 拍"
                                 timelines[rally.id].isNullOrEmpty() -> "拍次缺失"
                                 else -> "已知 ${timelines[rally.id]?.size} 拍 · 片段"
                             }
-                            Text("${rally.durationMs.takeIf { it > 0 }?.let(::clockText) ?: "时长缺失"} · $samples · 未提供回合质量",
+                            Text("${rally.durationMs.takeIf { it > 0 }?.let(::clockText) ?: "时长缺失"} · $samples",
                                 color = Muted, style = MaterialTheme.typography.bodySmall)
-                            OutlinedButton({
-                                selectedRally = rally.id
-                                session.seekSource(rally.startMs)
-                                scope.launch { list.animateScrollToItem(index + 1) }
-                            }, enabled = rally.endMs() != null && session.canSeekSource(rally.startMs)) {
-                                Text("定位回合")
-                            }
                             if (opened == rally.id) {
                                 val events = timelines[rally.id].orEmpty()
                                 val displayed = events.withIndex().filter { selectedSide == null || it.value.shot.side == selectedSide }
@@ -145,7 +157,7 @@ private fun phaseLabel(phase: String) = when (phase) {
 @Composable
 internal fun SideFilters(sides: List<String>, selected: String?, onSelect: (String?) -> Unit, all: String) {
     if (sides.isEmpty()) return
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (sides.size > 1) {
             FilterChip(selected == null, { onSelect(null) }, label = { Text(all) })
         }
@@ -160,7 +172,7 @@ private fun InitiativePanel(
     report: ReplayReport, session: ReplayControls, side: String?, pickSide: (String?) -> Unit,
     opener: String?, pickOpener: (String?) -> Unit, outcome: TurnOutcome?, pickOutcome: (TurnOutcome?) -> Unit,
     openWindow: String?, pickWindow: (String?) -> Unit,
-    initialItem: Int,
+    list: LazyListState,
 ) {
     val turns = remember(report) { report.turnEvidence() }
     val sideTurns = turns.filter { side == null || it.side == side }
@@ -168,19 +180,28 @@ private fun InitiativePanel(
     val byOpener = sideTurns.filter { opener == null || (it.opener ?: "待核") == opener }
     val visible = byOpener.filter { outcome == null || it.outcome == outcome }
     val summary = if (side == null) report.initiative else report.initiativeBySide[side]
-    LazyColumn(state = rememberLazyListState(initialFirstVisibleItemIndex = initialItem), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(state = list, contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item("initiative-summary") {
             SectionTitle("第三拍主动权")
             if (report.scope == "dual_side") SideFilters(report.availableSides(), side, { pickSide(it); pickOpener(null) }, "全场")
-            InitiativeSummary(summary, if (side == null) "全场" else sideLabel(side))
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("统计范围 · ${if (side == null) "全场" else sideLabel(side)}", fontWeight = FontWeight.SemiBold)
+                    InitiativeSummary(summary, if (side == null) "全场" else sideLabel(side))
+                }
+            }
         }
         if (report.scope == "dual_side") {
             item("initiative-filters") {
                 SectionTitle("可回放片段")
+                Text("片段筛选结果 · ${visible.size} 组可回看证据", style = MaterialTheme.typography.bodySmall, color = Muted)
                 Text("筛选仅应用于以下证据片段。", style = MaterialTheme.typography.bodySmall, color = Muted)
                 ChoiceMenu("起手球种", opener ?: "全部", listOf(null to "全部") + strokes.map { it to it }, pickOpener)
                 ChoiceMenu("第三拍处境", outcome?.label ?: "全部",
                     listOf(null to "全部") + TurnOutcome.entries.map { it to it.label }, pickOutcome)
+                if (side != null || opener != null || outcome != null) TextButton({
+                    pickSide(null); pickOpener(null); pickOutcome(null); pickWindow(null)
+                }) { Text("清空筛选") }
                 if (visible.isEmpty()) Text("当前筛选没有可核对的连续三拍。", color = Muted)
                 if (outcome != null) {
                     val opposite = when (outcome) {
@@ -193,11 +214,19 @@ private fun InitiativePanel(
                 }
             }
             itemsIndexed(visible, key = { _, turn -> turn.replay.id }) { index, turn ->
-                Text("${sideLabel(turn.side)} · ${turn.opener ?: "待核"} · 第三拍${turn.outcome.label}",
-                    style = MaterialTheme.typography.titleMedium)
-                EvidenceCard(turn.replay, index, session, openWindow == turn.replay.id, {
-                    pickWindow(if (openWindow == turn.replay.id) null else turn.replay.id)
-                }, tactical = true)
+                OutlinedCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("${sideLabel(turn.side)} · ${turn.opener ?: "待核"} · 第三拍${turn.outcome.label}",
+                            style = MaterialTheme.typography.titleMedium, color = when (turn.outcome) {
+                                TurnOutcome.KEPT -> Lime
+                                TurnOutcome.EVEN -> FarColor
+                                TurnOutcome.LOST -> ColorPressure
+                            })
+                        EvidenceCard(turn.replay, index, session, openWindow == turn.replay.id, {
+                            pickWindow(if (openWindow == turn.replay.id) null else turn.replay.id)
+                        }, tactical = true)
+                    }
+                }
             }
         }
     }
@@ -209,7 +238,8 @@ private fun InitiativeSummary(value: Initiative?, label: String) {
         MessageCard("${label}暂未提供主动权统计。")
         return
     }
-    Text("${eligibilityLabel(value.eligibility)} · ${value.reason ?: "主动起手、对手受压的窗口"}", color = Muted)
+    Text("满足条件的连续三拍 · ${eligibilityLabel(value.eligibility)}", color = Muted, style = MaterialTheme.typography.bodySmall)
+    Text(value.reason ?: "主动起手、对手受压的窗口", color = Muted, style = MaterialTheme.typography.bodySmall)
     val pressure = value.pressure?.takeIf { value.eligibility in setOf("eligible", "experimental") }
     val fractions = initiativeFractions(value)
     Text("有效窗口 ${pressure?.toString() ?: "缺失"} · 待核 ${value.pending?.toString() ?: "缺失"}")
@@ -262,15 +292,15 @@ internal fun EvidenceCard(
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Button({
                 if (!expanded) onExpand()
                 session.playSourceWindow(window)
             }, enabled = available) { Text(playLabel) }
-            TextButton(onExpand) { Text(if (expanded) "收起拍次" else "${window.shots.size} 拍 · 展开") }
+            TextButton(onExpand) { Text(if (expanded) "收起拍次" else if (tactical) "展开三拍" else "${window.shots.size} 拍 · 展开") }
         }
         if (expanded) window.shots.forEachIndexed { number, (shot, time) ->
-            val label = if (tactical) listOf("第一拍 · 起手端", "第二拍 · 对端回应", "第三拍 · 起手端衔接")[number]
+            val label = if (tactical) listOf("起手", "对手回应", "第三拍")[number]
                 else "第 ${number + 1} 拍"
             ShotRow(label, shot, time, number == active, available, "shot-${number + 1}", showPressure) { session.seekSource(time) }
         }
@@ -284,22 +314,29 @@ private fun ShotRow(
 ) {
     var details by rememberSaveable(shot.frame, at) { mutableStateOf(false) }
     val angles = shot.angles.orEmpty()
-    OutlinedButton(
-        onSeek, modifier = Modifier.fillMaxWidth().then(if (tag == null) Modifier else Modifier.testTag(tag)),
-        enabled = enabled, colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-        ),
+    Surface(
+        onClick = onSeek, modifier = Modifier.fillMaxWidth().then(if (tag == null) Modifier else Modifier.testTag(tag)),
+        enabled = enabled, shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, if (active) Lime else MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text("$title · ${clockText(at)}")
-            Text("${sideLabel(shot.side)} · ${shot.stroke ?: "球种待核"} · ${sourceLabel(shot.source)}",
-                style = MaterialTheme.typography.bodySmall)
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("$title · ${shot.stroke ?: "球种待核"}", Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(clockText(at), style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+            }
+            Text("${sideLabel(shot.side)} · ${sourceLabel(shot.source)}" + if (active) " · 当前" else "",
+                color = if (active) Lime else Muted, style = MaterialTheme.typography.bodySmall)
             if (showPressure) Text("本拍 ${shot.level ?: "待核"}" + (shot.pressure?.let { " · 拍后 $it" }.orEmpty()),
-                style = MaterialTheme.typography.bodySmall)
+                style = MaterialTheme.typography.bodySmall,
+                color = if (shot.level in setOf("被动", "半被动")) ColorPressure else MaterialTheme.colorScheme.onSurface)
         }
     }
     if (angles.isNotEmpty()) {
-        TextButton({ details = !details }) { Text(if (details) "收起二维关节角度" else "查看二维关节角度") }
+        TextButton({ details = !details }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+            Text(if (details) "收起二维关节角度" else "查看二维关节角度")
+        }
         if (details) angles.forEach { (name, angle) ->
             Text("${angleLabel(name)} ${metricText(angle, "°")}", Modifier.padding(start = 12.dp), color = Muted)
         }

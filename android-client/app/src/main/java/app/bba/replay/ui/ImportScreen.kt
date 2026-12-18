@@ -154,44 +154,50 @@ internal fun ImportForm(
     val local = draft.local
     val cap = health?.maxBytes ?: DEFAULT_UPLOAD_CAP
     FlowPage("新建分析", mock, back) {
-        Text("选择比赛录像", style = MaterialTheme.typography.headlineSmall)
-        if (mock) MessageCard("相册视频可在本机预览。模拟分析始终使用仓库的 demo.mp4，所选录像不会发送给模拟服务。")
-        Button(
-            pick,
-            enabled = !uploading && !selecting,
+        Text(if (uploading) "正在准备分析素材" else "选择比赛录像", style = MaterialTheme.typography.headlineSmall)
+        if (mock) Text("模拟分析使用固定演示素材；所选录像仅在本机预览。", color = Muted)
+        if (!uploading) OutlinedButton(
+            pick, Modifier.fillMaxWidth(), enabled = !selecting,
         ) { Text(if (local == null) "从相册选择视频" else "重新选择视频") }
         if (selecting) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (local != null) {
-            Text(local.name, style = MaterialTheme.typography.titleMedium)
-            val size = local.bytes?.let(::formatBytes) ?: "大小未知"
-            val duration = local.durationMs?.let(::clockText) ?: "时长未知"
-            val dimensions = if (local.width != null && local.height != null) "${local.width} × ${local.height}" else "分辨率未知"
-            Text("$duration   $size   $dimensions", color = Muted)
-            if (playing) {
-                LocalVideoPlayer(local.uri)
-            } else {
-                local.thumbnail?.let { bitmap ->
-                    Image(bitmap.asImageBitmap(), "所选视频缩略图", Modifier.fillMaxWidth().height(160.dp),
-                        contentScale = ContentScale.Fit)
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(local.name, style = MaterialTheme.typography.titleMedium)
+                    val size = local.bytes?.let(::formatBytes) ?: "大小未知"
+                    val duration = local.durationMs?.let(::clockText) ?: "时长未知"
+                    val dimensions = if (local.width != null && local.height != null) "${local.width} × ${local.height}" else "分辨率未知"
+                    Text("$duration · $size · $dimensions", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    if (!uploading) {
+                        if (playing) LocalVideoPlayer(local.uri)
+                        else local.thumbnail?.let { bitmap ->
+                            Image(bitmap.asImageBitmap(), "所选视频缩略图", Modifier.fillMaxWidth().height(160.dp),
+                                contentScale = ContentScale.Fit)
+                        }
+                        TextButton(togglePreview) { Text(if (playing) "关闭本机预览" else "预览所选视频") }
+                    } else {
+                        HorizontalDivider()
+                        Text("素材 · ${draft.options.input.label}  /  ${draft.options.view.label}", color = Muted)
+                    }
+                    if (local.durationMs == null) Text("手机未能读出视频信息，服务器仍可尝试转码支持的格式。", color = Muted)
                 }
             }
-            OutlinedButton(togglePreview, enabled = !uploading) {
-                Text(if (playing) "关闭本机预览" else "预览所选视频")
-            }
-            if (local.durationMs == null) Text("手机未能读出视频信息，服务器仍可尝试转码支持的格式。", color = Muted)
         }
-        Text("素材类型", style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            InputKind.entries.forEach { kind ->
-                FilterChip(draft.options.input == kind, { draft.options = draft.options.copy(input = kind) },
-                    label = { Text(kind.label) }, enabled = !uploading)
+        if (uploading && local == null) Text("素材 · ${draft.options.input.label} / ${draft.options.view.label}", color = Muted)
+        if (!uploading) {
+            Text("素材类型", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                InputKind.entries.forEach { kind ->
+                    FilterChip(draft.options.input == kind, { draft.options = draft.options.copy(input = kind) },
+                        label = { Text(kind.label) })
+                }
             }
-        }
-        Text("拍摄机位", style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ViewKind.entries.forEach { kind ->
-                FilterChip(draft.options.view == kind, { draft.options = draft.options.copy(view = kind) },
-                    label = { Text(kind.label) }, enabled = !uploading)
+            Text("拍摄机位", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ViewKind.entries.forEach { kind ->
+                    FilterChip(draft.options.view == kind, { draft.options = draft.options.copy(view = kind) },
+                        label = { Text(kind.label) })
+                }
             }
         }
         if (!mock) {
@@ -203,18 +209,27 @@ internal fun ImportForm(
         error?.let { MessageCard(it) }
         if (uploading) {
             val current = transfer
-            when {
-                mock -> Text("正在获取模拟素材")
-                current == null -> Text("正在读取视频，准备上传")
-                current.sent >= current.total -> Text("已传输 ${formatBytes(current.total)}，等待服务器转码")
-                else -> Text("已上传 ${formatBytes(current.sent)} / ${formatBytes(current.total)}")
+            val progress = current?.takeIf { it.total > 0 && it.sent >= 0 }?.let {
+                (it.sent.toDouble() / it.total).coerceIn(0.0, 1.0)
             }
-            if (current != null && current.sent < current.total) {
-                LinearProgressIndicator({ (current.sent.toDouble() / current.total).toFloat() }, Modifier.fillMaxWidth())
-            } else {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text(when {
+                        mock -> "正在获取模拟素材"
+                        current == null -> "正在读取视频，准备上传"
+                        progress == 1.0 -> "已传输，等待服务器转码"
+                        else -> "正在上传录像"
+                    }, style = MaterialTheme.typography.titleMedium)
+                    if (progress != null) {
+                        Text(percentage(progress), color = Lime, style = MaterialTheme.typography.headlineMedium)
+                        Text("${formatBytes(current.sent)} / ${formatBytes(current.total)}", color = Muted)
+                    }
+                    if (progress != null && progress < 1) {
+                        LinearProgressIndicator({ progress.toFloat() }, Modifier.fillMaxWidth())
+                    } else LinearProgressIndicator(Modifier.fillMaxWidth())
+                    OutlinedButton(cancelUpload, Modifier.fillMaxWidth()) { Text("取消上传") }
+                }
             }
-            OutlinedButton(cancelUpload) { Text("取消上传") }
         } else {
             Button(
                 continueUpload,

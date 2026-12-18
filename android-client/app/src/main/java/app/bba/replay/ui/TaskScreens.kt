@@ -8,6 +8,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -28,8 +31,8 @@ internal fun FlowPage(title: String, mock: Boolean, back: () -> Unit, content: @
             actions = { if (mock) MockLabel(Modifier.padding(end = 16.dp)) },
         )
     }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }
 
@@ -110,12 +113,18 @@ internal fun TaskHistoryContent(
     issue?.let { MessageCard(it) }
     if (tasks.isEmpty() && !loading && issue == null) Text("暂无比赛任务。", color = Muted)
     tasks.forEach { task ->
-        OutlinedCard(onClick = { open(task.id) }, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(task.fileName?.takeIf(String::isNotBlank) ?: task.id, style = MaterialTheme.typography.titleMedium)
-                Text(taskStatus(task.status), color = Lime)
+        OutlinedCard(onClick = { open(task.id) }, modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(task.fileName?.takeIf(String::isNotBlank) ?: task.id, Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    TaskStatusLabel(task.status)
+                }
                 task.createdAt?.let { time ->
-                    Text(Instant.ofEpochSecond(time).atZone(ZoneId.systemDefault()).format(DATE), color = Muted)
+                    Text(Instant.ofEpochSecond(time).atZone(ZoneId.systemDefault()).format(DATE),
+                        color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -214,19 +223,25 @@ internal fun TaskDetailContent(
         Text(state?.fileName?.takeIf(String::isNotBlank) ?: id, style = MaterialTheme.typography.headlineSmall)
         if (state == null && issue == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (state != null) {
-            Text(taskStatus(state.status), color = Lime, style = MaterialTheme.typography.titleMedium)
-            state.stage?.let { Text(stageLabel(it)) }
-            val percent = state.progress?.takeIf { it.isFinite() && it in 0.0..100.0 }
-            if (percent != null) {
-                LinearProgressIndicator({ (percent / 100).toFloat() }, Modifier.fillMaxWidth())
-                Text("${percent.toInt()}%")
-            } else if (state.active) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-            }
-            if (state.active) {
-                Text(state.etaSeconds?.takeIf { it >= 0 }?.let {
-                    if (it >= 60) "预计剩余 ${it / 60} 分 ${it % 60} 秒" else "预计剩余 $it 秒"
-                } ?: "剩余时间正在估算", color = Muted)
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    TaskStatusLabel(state.status)
+                    state.stage?.let { Text(stageLabel(it), style = MaterialTheme.typography.titleLarge) }
+                    val percent = state.progress?.takeIf { it.isFinite() && it in 0.0..100.0 }
+                    if (percent != null) {
+                        Text("${percent.toInt()}%", style = MaterialTheme.typography.headlineLarge,
+                            fontWeight = FontWeight.SemiBold, color = Lime)
+                        LinearProgressIndicator({ (percent / 100).toFloat() }, Modifier.fillMaxWidth())
+                    } else if (state.active) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text("进度待服务端更新", color = Muted)
+                    }
+                    if (state.active) {
+                        Text(state.etaSeconds?.takeIf { it >= 0 }?.let {
+                            if (it >= 60) "预计剩余 ${it / 60} 分 ${it % 60} 秒" else "预计剩余 $it 秒"
+                        } ?: "剩余时间正在估算", color = Muted)
+                    }
+                }
             }
             state.reason?.takeIf(String::isNotBlank)?.let { MessageCard(it) }
             if (state.reportReady) Button(openReport, Modifier.fillMaxWidth()) { Text("查看报告") }
@@ -248,7 +263,9 @@ internal fun TaskDetailContent(
         }
         issue?.let { MessageCard(it) }
         retryError?.let { MessageCard(it) }
-        OutlinedButton(refresh, enabled = !creating) { Text("刷新任务") }
+        if (state?.active == true) Text("可返回比赛历史，稍后查看服务端任务进度。", color = Muted)
+        OutlinedButton(back, Modifier.fillMaxWidth(), enabled = !creating) { Text("返回比赛历史") }
+        TextButton(refresh, enabled = !creating) { Text("刷新任务") }
     }
 }
 
@@ -257,6 +274,25 @@ internal fun shouldPollAfterFailure(error: Exception): Boolean = when (error) {
     is ProtocolFailure -> false
     is java.io.IOException -> true
     else -> false
+}
+
+@Composable
+private fun TaskStatusLabel(status: String) {
+    val color = when (status) {
+        "success" -> Lime
+        "partial" -> FarColor
+        "rejected", "failed", "empty" -> MaterialTheme.colorScheme.tertiary
+        else -> Muted
+    }
+    val background = when (status) {
+        "success" -> MaterialTheme.colorScheme.primaryContainer
+        "rejected", "failed", "empty" -> MaterialTheme.colorScheme.tertiaryContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerHighest
+    }
+    Surface(color = background, shape = MaterialTheme.shapes.small) {
+        Text(taskStatus(status), Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            style = MaterialTheme.typography.labelMedium, color = color)
+    }
 }
 
 internal fun taskStatus(status: String): String = when (status) {

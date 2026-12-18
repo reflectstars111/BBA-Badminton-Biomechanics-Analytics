@@ -16,7 +16,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -26,7 +30,7 @@ import okhttp3.OkHttpClient
 
 @Composable
 internal fun ReportScreen(
-    id: String, repository: ReportRepository, mock: Boolean, activity: Activity, back: () -> Unit,
+    id: String, repository: ReportRepository, mode: RunMode, activity: Activity, back: () -> Unit,
 ) {
     val model: ReportViewModel = viewModel(key = id) { ReportViewModel(id, repository) }
     val state by model.state.collectAsStateWithLifecycle()
@@ -54,7 +58,7 @@ internal fun ReportScreen(
         if (fullscreen) activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         onDispose { if (fullscreen) activity.requestedOrientation = previous }
     }
-    ReportPage(state, repository.mediaClient, session, mock, tab, { tab = it },
+    ReportPage(state, repository.mediaClient, session, mode, tab, { tab = it },
         fullscreen, { fullscreen = !fullscreen }, back,
         model::ask, model::retry, model::changeSide, model::refresh) {
         if (session != null) ReplayVideoSurface(session)
@@ -67,7 +71,7 @@ internal fun ReportPage(
     state: ReportState,
     mediaClient: OkHttpClient,
     playback: ReplayControls?,
-    mock: Boolean,
+    mode: RunMode,
     tab: Int,
     selectTab: (Int) -> Unit,
     fullscreen: Boolean,
@@ -79,27 +83,39 @@ internal fun ReportPage(
     refresh: () -> Unit,
     initialRallyPanel: Int = 0,
     initialBodyItem: Int = 0,
+    initialCollapsed: Boolean = false,
+    initialCoachClip: String? = null,
+    initialCoachOffsetPx: Int = 0,
     videoSurface: @Composable () -> Unit,
 ) {
     val report = state.report
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    var collapsed by rememberSaveable(report?.id) { mutableStateOf(initialCollapsed) }
+    var info by rememberSaveable(report?.id) { mutableStateOf(false) }
     val savedTabs = rememberSaveableStateHolder()
+    val modeText = when (mode) {
+        RunMode.OFFLINE_DEMO -> "演示数据 · 构造统计与讲解"
+        RunMode.HTTP_MOCK -> "HTTP Mock · 模拟数据"
+        else -> mode.label + if (report?.demoNotice != null) " · 构造预览" else ""
+    }
 
-    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
         if (!fullscreen) {
             TopAppBar(
                 title = {
                     Column {
-                        Text(report?.title ?: if (mock) "示例比赛报告" else "比赛报告", fontWeight = FontWeight.Bold,
-                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        if (report != null) Text("${report.id} · 版本 ${report.revision}",
-                            style = MaterialTheme.typography.labelSmall, color = Muted, maxLines = 1)
+                        Text(report?.title ?: if (mode.isReal) "比赛报告" else "示例比赛报告",
+                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(modeText, style = MaterialTheme.typography.labelSmall, color = if (mode.isReal) Muted else Lime,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 },
                 navigationIcon = { IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回比赛") } },
-                actions = {
-                    if (mock) MockLabel(Modifier.padding(end = 12.dp), if (report?.localDemo == true) "离线演示" else "模拟数据")
-                },
+                actions = { if (report != null) TextButton({ info = true }) { Text("报告信息") } },
             )
         }
         if (report == null || playback == null) {
@@ -108,7 +124,31 @@ internal fun ReportPage(
                 else MessageCard(state.error ?: "暂无报告", "重试", refresh)
             }
         } else {
-            val session = playback
+            val reveal by rememberUpdatedState<() -> Unit>({
+                collapsed = false
+                focus.clearFocus()
+                keyboard?.hide()
+            })
+            val session = remember(playback, report.id) {
+                object : ReplayControls by playback {
+                    override fun seekSource(target: Long) {
+                        if (playback.canSeekSource(target)) {
+                            reveal()
+                            playback.seekSource(target)
+                        }
+                    }
+
+                    override fun playSourceWindow(window: ReplayWindow) {
+                        if (playback.canSeekSource(window.endMs)) {
+                            reveal()
+                            playback.playSourceWindow(window)
+                        }
+                    }
+                }
+            }
+            LaunchedEffect(keyboardVisible, playback) {
+                if (keyboardVisible && playback.hasPlaybackIntent) playback.pause()
+            }
             val rallies = remember(report) { report.rallies.sortedBy(Rally::startMs) }
             val timeline = remember(report) { rallies.flatMap(report::timeline).sortedBy(TimedEvent::ms) }
             val previous by remember(timeline, session) {
@@ -117,15 +157,15 @@ internal fun ReportPage(
             val next by remember(timeline, session) {
                 derivedStateOf { timeline.firstOrNull { it.ms > session.sourcePosition }?.ms }
             }
-            val finding = remember(report) {
+            val finding = remember(report, session.sourceDuration) {
                 report.visibleFindings().firstNotNullOfOrNull { card ->
-                    report.findingEvidence(card).firstNotNullOfOrNull { clip ->
-                        resolveEvidence(clip, rallies)?.let { card to it }
+                    if (card.title.isBlank()) null else report.findingEvidence(card).firstNotNullOfOrNull { clip ->
+                        resolveEvidence(clip, rallies, session.sourceDuration)?.let { card to it }
                     }
                 }
             }
-            val video: @Composable (Boolean) -> Unit = { full ->
-                Column(Modifier.fillMaxWidth()) {
+            val video: @Composable (Boolean, Boolean) -> Unit = { full, bounded ->
+                Column(Modifier.fillMaxWidth().then(if (bounded) Modifier.fillMaxHeight() else Modifier)) {
                     if (session.hasAnalysis) {
                         Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(session.track == VideoTrack.SOURCE, { session.selectTrack(VideoTrack.SOURCE) },
@@ -134,31 +174,31 @@ internal fun ReportPage(
                                 label = { Text("分析成片") })
                         }
                     }
-                    Box(if (full) Modifier.weight(1f) else Modifier.clip(RoundedCornerShape(14.dp))) {
+                    Box(if (bounded) Modifier.weight(1f) else Modifier.clip(RoundedCornerShape(12.dp))) {
                         ReplayPlayer(session, full,
                             previous?.takeIf(session::canSeekSource)?.let { at -> { session.seekSource(at) } },
                             next?.takeIf(session::canSeekSource)?.let { at -> { session.seekSource(at) } },
-                            surface = videoSurface, onFullscreen = toggleFullscreen)
+                            surface = videoSurface, fitAvailableHeight = bounded,
+                            onCollapse = if (full || landscape) null else {
+                                { playback.pause(); collapsed = true }
+                            },
+                            onFullscreen = toggleFullscreen)
                     }
                 }
             }
             val body: @Composable () -> Unit = {
                 Column(Modifier.fillMaxSize()) {
-                    if (report.demoNotice != null) {
-                        Text(report.demoNotice, Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                            style = MaterialTheme.typography.labelMedium, color = Lime)
-                    }
-                    if (finding != null) {
+                    if (finding != null && !keyboardVisible) {
                         val (card, replay) = finding
                         TextButton(
                             { session.playSourceWindow(replay) },
-                            Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                             enabled = session.canSeekSource(replay.endMs),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         ) {
-                            Column(Modifier.fillMaxWidth()) {
-                                Text(card.title, fontWeight = FontWeight.SemiBold)
-                                Text("样本数 ${card.sampleSize ?: "缺失"} · 回看重点片段", style = MaterialTheme.typography.labelSmall)
-                            }
+                            Text("回看 · ${card.title}" + (card.sampleSize?.let { "（样本 $it）" }.orEmpty()),
+                                Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelLarge)
                         }
                     }
                     PrimaryTabRow(selectedTabIndex = tab) {
@@ -172,39 +212,61 @@ internal fun ReportPage(
                     } else if (state.loading) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
-                    savedTabs.SaveableStateProvider("${report.id}/${report.revision}/${report.scope}/$tab") {
-                        when (tab) {
-                            0 -> ReportOverview(report, session.sourceDuration, mediaClient, initialBodyItem)
-                            1 -> RallyReview(report, rallies, session, initialRallyPanel, initialBodyItem)
-                            2 -> CoachTab(report, state, session, ask, retry, switch, refresh, initialBodyItem)
+                    Box(Modifier.weight(1f)) {
+                        savedTabs.SaveableStateProvider("${report.id}/${report.revision}/${report.scope}/$tab") {
+                            when (tab) {
+                                0 -> ReportOverview(report, session.sourceDuration, mediaClient, initialBodyItem)
+                                1 -> RallyReview(report, rallies, session, initialRallyPanel, initialBodyItem)
+                                2 -> CoachTab(report, state, session, ask, retry, switch, refresh, initialBodyItem,
+                                    initialCoachClip, initialCoachOffsetPx)
+                            }
                         }
                     }
                 }
             }
             when {
                 fullscreen -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                    if (mock) MockLabel(Modifier.align(Alignment.End).padding(end = 12.dp),
-                        if (report.localDemo) "离线演示" else "模拟数据")
-                    Box(Modifier.weight(1f)) { video(true) }
+                    if (!mode.isReal) MockLabel(Modifier.align(Alignment.End).padding(end = 12.dp),
+                        if (report.localDemo) "演示数据" else "模拟数据")
+                    Box(Modifier.weight(1f)) { video(true, true) }
                 }
-                landscape -> Row(Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                landscape && !keyboardVisible -> Row(Modifier.fillMaxSize().padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.weight(1f)) { video(false) }
+                    Box(Modifier.weight(1f).fillMaxHeight()) { video(false, true) }
                     Box(Modifier.weight(1f)) { body() }
                 }
                 else -> {
-                    Box(Modifier.padding(horizontal = 12.dp)) { video(false) }
+                    Box(Modifier.padding(horizontal = 12.dp)) {
+                        if (collapsed || keyboardVisible) CompactReplayPlayer(session, reveal)
+                        else video(false, false)
+                    }
                     Box(Modifier.weight(1f)) { body() }
                 }
             }
         }
     }
+
+    if (info && report != null) {
+        AlertDialog(
+            onDismissRequest = { info = false },
+            title = { Text("报告信息") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(mode.label, color = Lime)
+                    Text("报告 ID  ${report.id}")
+                    Text("版本 ${report.revision} · ${scopeLabel(report.scope)}")
+                    report.demoNotice?.let { Text(it, color = Muted) }
+                }
+            },
+            confirmButton = { TextButton({ info = false }) { Text("关闭") } },
+        )
+    }
 }
 
 @Composable
 internal fun MessageCard(text: String, action: String? = null, onAction: () -> Unit = {}) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (action != null) OutlinedButton(onAction) { Text(action) }
         }

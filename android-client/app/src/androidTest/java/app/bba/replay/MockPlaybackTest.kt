@@ -17,6 +17,8 @@ class MockPlaybackTest {
         compose.onNodeWithText("HTTP Mock 本机模拟").performClick()
         compose.onNodeWithText("查看示例报告").performClick()
         compose.waitUntilExactlyOneExists(hasTestTag("video-rendered"), 45_000)
+        compose.onNodeWithText("收起视频").performClick()
+        compose.onNodeWithText("展开视频").assertIsDisplayed()
         compose.onNodeWithText("AI 教练").performClick()
         compose.onNodeWithText("吊球后为什么转为被动？").performClick()
         compose.waitUntilExactlyOneExists(hasText("回看第 1 组"), 15_000)
@@ -31,9 +33,11 @@ class MockPlaybackTest {
         assertPausedAt("0:04.400")
         compose.onNodeWithText("退出全屏").performClick()
         compose.waitUntilExactlyOneExists(hasText("AI 教练"), 10_000)
+        compose.onNodeWithTag("coach-list").performScrollToNode(hasText("这场比赛怎么练？"))
         compose.onNodeWithText("这场比赛怎么练？").performScrollTo().performClick()
-        compose.waitUntilExactlyOneExists(hasText("暂无可回看的证据。"), 15_000)
-        compose.onNodeWithText("回看第 1 组").assertDoesNotExist()
+        val latestTurn = hasAnyAncestor(hasTestTag("coach-turn-2"))
+        compose.waitUntilExactlyOneExists(hasText("暂无可回看的证据。") and latestTurn, 15_000)
+        compose.onNode(hasText("回看第 1 组") and latestTurn).assertDoesNotExist()
     }
 
     @OptIn(ExperimentalTestApi::class)

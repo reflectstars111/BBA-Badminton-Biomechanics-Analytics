@@ -126,7 +126,7 @@ internal fun AppNavigation(
             }
             composable("report/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) {
                 val id = requireNotNull(it.arguments?.getString("id"))
-                ReportScreen(id, reports, environment.isMock || environment.offline, activity) { nav.popBackStack() }
+                ReportScreen(id, reports, environment.mode, activity) { nav.popBackStack() }
             }
         }
     }
@@ -189,15 +189,15 @@ internal fun MatchesScreen(
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(scrollState).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("我的比赛", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+        Text(if (offline) "比赛复盘" else "我的比赛", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         if (newAnalysis != null) Button(newAnalysis, Modifier.fillMaxWidth()) { Text("新建分析") }
         if (offline) {
-            MessageCard("离线演示 · 使用内置录像和构造统计。可直接浏览报告；上传、实际分析和在线问答请切换运行环境。")
+            Text("内置演示数据 · 无需联网。上传、分析和在线问答请切换环境。", color = Muted)
         }
         if (openExample != null || localExamples.isNotEmpty()) Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = CourtGreen)) {
-            Canvas(Modifier.fillMaxWidth().height(148.dp).background(
+            Canvas(Modifier.fillMaxWidth().height(142.dp).background(
                 Brush.horizontalGradient(listOf(Color(0xFF183F30), Color(0xFF102720)))
             )) {
                 val x = size.width * .17f
@@ -216,11 +216,12 @@ internal fun MatchesScreen(
                 drawCircle(Color.White, 4.dp.toPx(), Offset(x + width * .75f, y + height * .32f))
             }
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(if (offline) "内置演示报告" else "单打示例报告", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text(if (offline) "选择双端或单端样例，查看演示录像、统计和复盘解释。" else "播放比赛原片，跟随教练回看吊球后的连续三拍。", color = Muted)
+                Text(if (offline) "从一拍开始复盘" else "单打示例报告", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(if (offline) "回看吊球后的连续三拍，了解对端回应与衔接练习。" else "播放比赛原片，跟随教练回看吊球后的连续三拍。", color = Muted)
                 if (openExample != null) Button(openExample, modifier = Modifier.fillMaxWidth()) { Text("查看示例报告") }
-                localExamples.forEach { (title, open) ->
-                    OutlinedButton(open, Modifier.fillMaxWidth()) { Text(title) }
+                localExamples.forEachIndexed { index, (title, open) ->
+                    if (offline && index == 0) Button(open, Modifier.fillMaxWidth()) { Text(title) }
+                    else OutlinedButton(open, Modifier.fillMaxWidth()) { Text(title) }
                 }
             }
         }
@@ -239,11 +240,12 @@ internal fun ProfileScreen(
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Text("我的", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-        Card {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("运行环境", style = MaterialTheme.typography.titleLarge)
-                Text(environment.mode.label, color = Lime)
+        Text("我的", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (environment.mode.isReal) "账号" else "当前模式", style = MaterialTheme.typography.labelMedium, color = Muted)
+                Text(if (environment.mode.isReal) username ?: "已登录" else environment.mode.label,
+                    color = Lime, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 when (environment.mode) {
                     RunMode.OFFLINE_DEMO -> Text("内置构造数据 · 无需网络或账号。上传、分析和在线问答在其他环境使用。", color = Muted)
                     RunMode.HTTP_MOCK -> {
@@ -251,22 +253,30 @@ internal fun ProfileScreen(
                         Text("服务提供固定样例，供开发验收。", color = Muted)
                     }
                     else -> {
-                        Text(username ?: "已登录", color = Lime)
+                        Text(environment.mode.label, color = Muted)
                         host?.let { Text(it, color = Muted) }
                     }
                 }
+                if (logout != null) OutlinedButton(logout) { Text("退出登录") }
             }
         }
         ModeChoices(environment.mode, modes, switchMode)
-        if (logout != null) OutlinedButton(logout) { Text("退出登录") }
     }
 }
 
 @Composable
 internal fun ModeChoices(current: RunMode, modes: List<RunMode>, onSelect: (RunMode) -> Unit) {
     if (modes.size <= 1) return
-    Text("切换运行环境", style = MaterialTheme.typography.titleMedium)
-    modes.filterNot { it == current }.forEach { mode ->
-        OutlinedButton({ onSelect(mode) }, Modifier.fillMaxWidth()) { Text(mode.label) }
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("开发环境", style = MaterialTheme.typography.titleMedium, color = Muted)
+            modes.filterNot { it == current }.forEach { mode ->
+                TextButton({ onSelect(mode) }, Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    Text(mode.label, Modifier.weight(1f))
+                    Text("切换", style = MaterialTheme.typography.labelMedium, color = Muted)
+                }
+            }
+        }
     }
 }

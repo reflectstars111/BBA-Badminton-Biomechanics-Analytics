@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -30,6 +31,7 @@ internal fun CourtEditor(
     height: Int,
     points: List<Point>,
     reset: Int,
+    canvasHeight: Dp = 320.dp,
     onPoints: (List<Point>) -> Unit,
 ) {
     val labelPaint = remember {
@@ -48,7 +50,7 @@ internal fun CourtEditor(
     val latestPoints by rememberUpdatedState(points)
     val update by rememberUpdatedState(onPoints)
     Canvas(
-        Modifier.fillMaxWidth().height(320.dp).clipToBounds().onSizeChanged { size = it }
+        Modifier.fillMaxWidth().height(canvasHeight).clipToBounds().onSizeChanged { size = it }
             .pointerInput(fit, reset) {
                 val initial = fit ?: return@pointerInput
                 val touchRadius = 24.dp.toPx()

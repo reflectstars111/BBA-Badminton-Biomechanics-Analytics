@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -305,37 +306,47 @@ internal fun ReplayPlayer(
     previous: (() -> Unit)? = null,
     next: (() -> Unit)? = null,
     surface: @Composable () -> Unit,
+    fitAvailableHeight: Boolean = fullscreen,
+    onCollapse: (() -> Unit)? = null,
     onFullscreen: () -> Unit,
 ) {
     var showSpeeds by remember { mutableStateOf(false) }
     var drag by remember(session) { mutableStateOf<Float?>(null) }
     val duration = session.duration
-    Column(Modifier.fillMaxWidth().background(ComposeColor(0xFF101A16))) {
+    Column(Modifier.fillMaxWidth().then(if (fitAvailableHeight) Modifier.fillMaxHeight() else Modifier)
+        .background(ComposeColor(0xFF101A16))) {
         Box(
-            if (fullscreen) Modifier.weight(1f).fillMaxWidth().background(ComposeColor.Black)
+            if (fitAvailableHeight) Modifier.weight(1f).fillMaxWidth().background(ComposeColor.Black)
             else Modifier.fillMaxWidth().aspectRatio(16f / 9).background(ComposeColor.Black),
             contentAlignment = Alignment.Center,
         ) {
             surface()
         }
-        if (duration > 0) {
-            Slider(
-                value = drag ?: session.position.toFloat().coerceIn(0f, duration.toFloat()),
-                valueRange = 0f..duration.toFloat(),
-                onValueChange = {
-                    if (drag == null) session.pause()
-                    drag = it
-                },
-                onValueChangeFinished = {
-                    drag?.let { session.seekPaused(it.toLong()) }
-                    drag = null
-                },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).testTag("video-slider"),
-                enabled = !session.failed,
-            )
+        if (duration > 0 || onCollapse != null) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (duration > 0) {
+                    Slider(
+                        value = drag ?: session.position.toFloat().coerceIn(0f, duration.toFloat()),
+                        valueRange = 0f..duration.toFloat(),
+                        onValueChange = {
+                            if (drag == null) session.pause()
+                            drag = it
+                        },
+                        onValueChangeFinished = {
+                            drag?.let { session.seekPaused(it.toLong()) }
+                            drag = null
+                        },
+                        modifier = Modifier.weight(1f).padding(horizontal = 6.dp).testTag("video-slider"),
+                        enabled = !session.failed,
+                    )
+                } else Spacer(Modifier.weight(1f))
+                if (onCollapse != null) TextButton(onCollapse, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text("收起视频")
+                }
+            }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(clockText(drag?.toLong() ?: session.position),
                 modifier = Modifier.testTag("video-position"),
                 style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
@@ -368,6 +379,26 @@ internal fun ReplayPlayer(
             TextButton(onFullscreen, contentPadding = PaddingValues(horizontal = 5.dp)) {
                 Text(if (fullscreen) "退出全屏" else "全屏")
             }
+        }
+    }
+}
+
+@Composable
+internal fun CompactReplayPlayer(session: ReplayControls, expand: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.medium) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            TextButton(session::togglePlayback, enabled = !session.failed && session.duration > 0) {
+                Text(if (session.hasPlaybackIntent) "暂停" else "播放")
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 2.dp)) {
+                Text(clockText(session.position), Modifier.testTag("video-position"),
+                    style = MaterialTheme.typography.labelLarge, fontFamily = FontFamily.Monospace)
+                Text(if (session.track == VideoTrack.SOURCE) "原片 · ${session.speed}×" else "成片 · ${session.speed}×",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            TextButton(expand) { Text("展开视频") }
         }
     }
 }

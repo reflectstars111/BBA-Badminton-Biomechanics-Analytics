@@ -1,6 +1,11 @@
 package app.bba.replay.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -9,7 +14,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -28,6 +32,7 @@ internal fun sideColor(side: String?) = if (side == "far") FarColor else Lime
 @Composable
 internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: OkHttpClient, initialItem: Int = 0) {
     var detail by remember { mutableStateOf<String?>(null) }
+    var expandedSummary by rememberSaveable { mutableStateOf(false) }
     val sides = report.availableSides()
     val activePlayers = remember(report) { report.players.filter { it.side in sides } }
     val stats = remember(report) { rallyStats(report.rallies) }
@@ -37,16 +42,29 @@ internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: 
 
     LazyColumn(state = rememberLazyListState(initialFirstVisibleItemIndex = initialItem), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
         item("summary") {
-            Card {
-                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("比赛基础信息", style = MaterialTheme.typography.titleLarge)
-                    Text(scopeLabel(report.scope), color = Lime)
-                    Text("原片 ${duration?.let(::clockText) ?: "时长待加载"}  ·  有效回合 ${stats.count}")
-                    Text("回合总时长 ${stats.totalMs?.let(::clockText) ?: "缺失"}")
-                    Text("平均 ${stats.averageMs?.let(::clockText) ?: "缺失"}  ·  最长 ${stats.longestMs?.let(::clockText) ?: "缺失"}",
-                        color = Muted)
-                    if (report.calibration == "validated") Text("场地标定已验证", color = Muted)
-                    if (report.identityConfirmed == false) Text("选手按场地端显示 · 身份未确认", color = Muted)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                SectionTitle("比赛概览")
+                Spacer(Modifier.weight(1f))
+                Text(scopeLabel(report.scope), color = Lime, style = MaterialTheme.typography.labelMedium)
+            }
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SummaryMetric("有效回合", stats.count.toString(), Modifier.weight(1f).fillMaxHeight())
+                SummaryMetric("平均时长", summaryDuration(stats.averageMs), Modifier.weight(1f).fillMaxHeight())
+                SummaryMetric("最长时长", summaryDuration(stats.longestMs), Modifier.weight(1f).fillMaxHeight())
+            }
+            TextButton({ expandedSummary = !expandedSummary }, Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(vertical = 4.dp)) {
+                Text(if (expandedSummary) "收起比赛详情" else "展开比赛详情")
+            }
+            if (expandedSummary) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("原片 ${duration?.let(::clockText) ?: "时长待加载"}")
+                        Text("回合总时长 ${stats.totalMs?.let(::clockText) ?: "缺失"}")
+                        Text("平均 ${stats.averageMs?.let(::clockText) ?: "缺失"} · 最长 ${stats.longestMs?.let(::clockText) ?: "缺失"}")
+                        if (report.calibration == "validated") Text("场地标定已验证", color = Muted)
+                        if (report.identityConfirmed == false) Text("选手按场地端显示 · 身份未确认", color = Muted)
+                    }
                 }
             }
         }
@@ -72,16 +90,20 @@ internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: 
         item("duration") {
             SectionTitle("回合时长趋势")
             if (validRallies.isEmpty()) Text("暂无可用回合时长。", color = Muted)
-            else LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(validRallies, key = { _, rally -> rally.id }) { index, rally ->
-                    val fraction = rally.durationMs.toDouble() / (stats.longestMs ?: rally.durationMs)
-                    OutlinedCard(onClick = { detail = "第 ${index + 1} 回合\n${clockText(rally.startMs)} – ${clockText(requireNotNull(rally.endMs()))}\n时长 ${clockText(rally.durationMs)}" }) {
-                        Column(Modifier.padding(9.dp).width(80.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(Modifier.fillMaxWidth().height(54.dp), contentAlignment = androidx.compose.ui.Alignment.BottomCenter) {
-                                Canvas(Modifier.width(28.dp).fillMaxHeight(fraction.toFloat())) { drawRect(FarColor) }
+            else Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                LazyRow(contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(validRallies, key = { _, rally -> rally.id }) { index, rally ->
+                        val fraction = rally.durationMs.toDouble() / (stats.longestMs ?: rally.durationMs)
+                        Column(Modifier.width(64.dp).clickable(role = Role.Button) {
+                            detail = "第 ${index + 1} 回合\n${clockText(rally.startMs)} – ${clockText(requireNotNull(rally.endMs()))}\n时长 ${clockText(rally.durationMs)}"
+                        }, horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(summaryDuration(rally.durationMs), style = MaterialTheme.typography.labelMedium)
+                            Box(Modifier.fillMaxWidth().height(76.dp), contentAlignment = Alignment.BottomCenter) {
+                                Box(Modifier.width(24.dp).fillMaxHeight(fraction.toFloat())
+                                    .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)).background(FarColor))
                             }
-                            Text("第 ${index + 1} 回合", style = MaterialTheme.typography.labelMedium)
-                            Text(clockText(rally.durationMs), style = MaterialTheme.typography.labelSmall)
+                            HorizontalDivider()
+                            Text("第 ${index + 1} 回合", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -103,13 +125,21 @@ internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: 
         item("charts") {
             SectionTitle("运动图表")
             if (report.hasUnassignedCharts()) {
-                Text("服务端图表缺少明确的近端/远端归属，暂不可按选手端别展示。", color = Muted)
+                Text("图表未标明近端或远端，暂不展示。", color = Muted)
             }
             if (visibleCharts.isEmpty() && !report.hasUnassignedCharts()) Text("当前分析范围暂无运动图表。", color = Muted)
             if (visibleCharts.isNotEmpty()) {
-                Text("按球场方向解读近端与远端。点击图表可放大和缩放。", color = Muted)
                 visibleCharts.forEach { item ->
-                    OutlinedButton({ chart = item }, Modifier.fillMaxWidth()) { Text(chartTitle(item.name)) }
+                    OutlinedCard(onClick = { chart = item }, Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(chartTitle(item), style = MaterialTheme.typography.titleSmall)
+                                Text(if (item.side in sides) "图表归属 · ${sideLabel(item.side)}" else "报告级图表",
+                                    color = Muted, style = MaterialTheme.typography.labelSmall)
+                            }
+                            Text("放大查看", color = Lime, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
             }
         }
@@ -121,6 +151,23 @@ internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: 
     chart?.takeIf { it in visibleCharts }?.let { ReportChartDialog(it, mediaClient) { chart = null } }
 }
 
+private fun summaryDuration(ms: Long?): String =
+    ms?.let {
+        if (it >= 60_000L) "${it / 60_000}分${decimal((it % 60_000) / 1000.0)}秒"
+        else "${decimal(it / 1000.0)}秒"
+    } ?: "缺失"
+
+@Composable
+private fun SummaryMetric(label: String, value: String, modifier: Modifier) {
+    Card(modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = Muted)
+            Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
 @Composable
 private fun MovementMetric(
     label: String, unit: String, players: List<PlayerMetric>, value: (PlayerMetric) -> Double?,
@@ -130,17 +177,22 @@ private fun MovementMetric(
         value(player)?.takeIf { it.isFinite() && it >= 0 && (!fraction || it <= 1) && player.eligibility != "not_eligible" }
     }
     val largest = if (fraction) 1.0 else values.filterNotNull().maxOrNull() ?: 0.0
-    Text("$label · $unit", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.titleSmall)
-    players.zip(values).forEach { (player, measured) ->
-        val formatted = when {
-            player.eligibility == "not_eligible" -> "不可分析"
-            measured == null -> "缺失"
-            fraction -> percentage(measured)
-            else -> metricText(measured, unit)
-        }
-        StatBar(sideLabel(player.side), formatted, measured?.let { if (largest > 0) it / largest else 0.0 },
-            sideColor(player.side)) {
-            onDetail("$label · ${sideLabel(player.side)}\n$formatted" + (player.reason?.let { "\n$it" }.orEmpty()))
+    Card(Modifier.fillMaxWidth().padding(top = 8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text("$label · $unit", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            players.zip(values).forEach { (player, measured) ->
+                val formatted = when {
+                    player.eligibility == "not_eligible" -> "不可分析"
+                    measured == null -> "缺失"
+                    fraction -> percentage(measured)
+                    else -> metricText(measured, unit)
+                }
+                StatBar(sideLabel(player.side), formatted, measured?.let { if (largest > 0) it / largest else 0.0 },
+                    sideColor(player.side)) {
+                    onDetail("$label · ${sideLabel(player.side)}\n$formatted" + (player.reason?.let { "\n$it" }.orEmpty()))
+                }
+            }
         }
     }
 }
@@ -199,7 +251,7 @@ internal fun StatBar(label: String, value: String, fraction: Double?, color: Col
         .padding(vertical = 5.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-            Text(value, style = MaterialTheme.typography.bodySmall)
+            Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
         }
         if (fraction != null) Canvas(Modifier.fillMaxWidth().padding(top = 4.dp).height(5.dp)) {
             drawRect(rail)

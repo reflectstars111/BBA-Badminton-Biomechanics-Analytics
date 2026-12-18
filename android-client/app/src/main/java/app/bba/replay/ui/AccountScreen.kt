@@ -100,34 +100,46 @@ internal fun LoginScreen(
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     val validUser = username.trim().matches(Regex("[A-Za-z0-9_.-]{3,48}"))
+    val validPassword = password.length in 12..128
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().imePadding()
             .verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("BBA 羽毛球复盘", style = MaterialTheme.typography.headlineLarge)
-        Text(mode.label, color = Lime)
+        Text("BBA 羽毛球复盘", color = Lime, style = MaterialTheme.typography.titleMedium)
+        Text("登录账号", style = MaterialTheme.typography.headlineMedium)
+        Text(mode.label, color = Muted, style = MaterialTheme.typography.labelLarge)
         if (host != null) {
-            Text("登录 $host", style = MaterialTheme.typography.titleLarge)
-            OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(),
-                label = { Text("用户名") }, singleLine = true, enabled = !account.busy)
-            OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(),
-                label = { Text("密码") }, singleLine = true, enabled = !account.busy,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-            Button(
-                onClick = {
-                    login(username, password)
-                    password = ""
-                },
-                enabled = !account.busy && validUser && password.length in 12..128,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (account.busy) "正在连接" else "登录") }
-            Text("用户名为 3–48 位字母、数字、点、下划线或短横线。密码为 12–128 个字符。", color = Muted)
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(host, color = Muted, style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(),
+                        label = { Text("用户名") }, singleLine = true, enabled = !account.busy,
+                        isError = username.isNotEmpty() && !validUser,
+                        supportingText = { Text("3–48 位字母、数字、点、下划线或短横线") })
+                    OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(),
+                        label = { Text("密码") }, singleLine = true, enabled = !account.busy,
+                        isError = password.isNotEmpty() && !validPassword, supportingText = { Text("12–128 个字符") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                    account.message?.let { Text(it, color = Muted) }
+                    Button(
+                        onClick = {
+                            login(username, password)
+                            password = ""
+                        },
+                        enabled = !account.busy && validUser && validPassword,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(if (account.busy) "正在连接" else "登录") }
+                }
+            }
         } else {
-            MessageCard("此安装包尚未配置 HTTPS 服务地址。")
+            MessageCard("尚未配置此环境的 HTTPS 服务地址。")
+            if (RunMode.OFFLINE_DEMO in modes) {
+                Button({ switch(RunMode.OFFLINE_DEMO) }, Modifier.fillMaxWidth()) { Text("返回离线演示") }
+            }
+            account.message?.let { MessageCard(it) }
         }
-        account.message?.let { MessageCard(it) }
-        ModeChoices(mode, modes, switch)
+        ModeChoices(mode, if (host == null) modes.filterNot { it == RunMode.OFFLINE_DEMO } else modes, switch)
     }
 }

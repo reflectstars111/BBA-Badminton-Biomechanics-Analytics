@@ -3,6 +3,9 @@ package app.bba.replay.ui
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -14,8 +17,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.bba.replay.data.*
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -24,30 +30,28 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 
-internal fun chartTitle(name: String) = when {
-    "near" in name && "heatmap" in name -> "近端热力图"
-    "far" in name && "heatmap" in name -> "远端热力图"
-    name == "player_movement_topdown" -> "全场移动轨迹"
-    name == "player_standardized_fullcourt_split_compare" -> "近远端站位对比"
-    "heatmap" in name -> "球场热力图"
-    "track" in name || "trajectory" in name -> "移动轨迹 · $name"
-    else -> name
+internal fun chartTitle(chart: ReportChart): String {
+    val name = chart.name
+    val title = when {
+        name == "player_movement_topdown" -> "全场移动轨迹"
+        name == "player_standardized_fullcourt_split_compare" -> "全场站位对比"
+        "heatmap" in name -> "球场热力图"
+        "track" in name || "trajectory" in name -> "移动轨迹"
+        else -> "运动图表"
+    }
+    return if (chart.side in setOf("near", "far")) "${sideLabel(chart.side)} · $title" else title
 }
 
 @Composable
 internal fun ReportChartDialog(chart: ReportChart, client: OkHttpClient, close: () -> Unit) {
     val context = LocalContext.current
-    var attempt by remember { mutableIntStateOf(0) }
-    var bitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var zoom by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    var attempt by remember(chart) { mutableIntStateOf(0) }
+    var bitmap by remember(chart) { mutableStateOf<Bitmap?>(null) }
+    var error by remember(chart) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(chart, attempt) {
         bitmap = null
         error = null
-        zoom = 1f
-        offset = Offset.Zero
         try {
             val asset = chart.demoAsset
             bitmap = if (asset != null) {
@@ -67,15 +71,34 @@ internal fun ReportChartDialog(chart: ReportChart, client: OkHttpClient, close: 
         }
     }
 
-    AlertDialog(
-        onDismissRequest = close,
-        title = { Text(chartTitle(chart.name)) },
-        text = {
-            val image = bitmap
-            Box(Modifier.fillMaxWidth().heightIn(min = 130.dp, max = 360.dp).clipToBounds(), contentAlignment = Alignment.Center) {
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+            ChartViewer(chart, bitmap, error, retry = { attempt++ }, close = close, modifier = Modifier.widthIn(max = 480.dp))
+        }
+    }
+}
+
+@Composable
+internal fun ChartViewer(
+    chart: ReportChart, bitmap: Bitmap?, error: String?, retry: () -> Unit, close: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var zoom by remember(chart, bitmap) { mutableFloatStateOf(1f) }
+    var offset by remember(chart, bitmap) { mutableStateOf(Offset.Zero) }
+    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(chartTitle(chart), style = MaterialTheme.typography.titleLarge)
+            Text(if (chart.side in setOf("near", "far")) "图表归属 · ${sideLabel(chart.side)}" else "整场报告 · 端别未标明",
+                color = Muted, style = MaterialTheme.typography.labelMedium)
+            if (chart.demoAsset == "report-demo/heatmap.png") Text("方位图例 · 上方远端 / 下方近端",
+                color = Muted, style = MaterialTheme.typography.bodySmall)
+            if (chart.demoAsset != null) Text("演示数据 · 内置图表", color = Lime, style = MaterialTheme.typography.labelMedium)
+            Box(Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 360.dp).clipToBounds()
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest), contentAlignment = Alignment.Center) {
                 when {
-                    image != null -> Image(remember(image) { image.asImageBitmap() }, chartTitle(chart.name),
-                        Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 360.dp).pointerInput(image) {
+                    bitmap != null -> Image(remember(bitmap) { bitmap.asImageBitmap() }, chartTitle(chart),
+                        Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 360.dp)
+                            .aspectRatio(bitmap.width.toFloat() / bitmap.height).pointerInput(bitmap) {
                             detectTransformGestures { _, pan, factor, _ ->
                                 zoom = (zoom * factor).coerceIn(1f, 5f)
                                 val limitX = size.width * (zoom - 1f) / 2f
@@ -88,18 +111,19 @@ internal fun ReportChartDialog(chart: ReportChart, client: OkHttpClient, close: 
                             scaleY = zoom
                             translationX = offset.x
                             translationY = offset.y
-                        })
-                    error != null -> Text(requireNotNull(error))
+                        }, contentScale = ContentScale.Fit)
+                    error != null -> Text(error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
                     else -> CircularProgressIndicator()
                 }
             }
-        },
-        confirmButton = { TextButton(close) { Text("关闭") } },
-        dismissButton = {
-            when {
-                error != null -> TextButton({ attempt++ }) { Text("重试") }
-                bitmap != null -> TextButton({ zoom = 1f; offset = Offset.Zero }) { Text("重置缩放") }
+            if (bitmap != null) Text("双指缩放 · 拖动查看图中细节", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                when {
+                    error != null -> TextButton(retry) { Text("重试") }
+                    bitmap != null -> TextButton({ zoom = 1f; offset = Offset.Zero }) { Text("重置缩放") }
+                }
+                Button(close) { Text("关闭") }
             }
-        },
-    )
+        }
+    }
 }

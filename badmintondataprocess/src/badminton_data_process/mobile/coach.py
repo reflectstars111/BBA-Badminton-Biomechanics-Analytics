@@ -43,7 +43,7 @@ def expand(result, report, question):
                        observation=result["answer"][:500], drill=card["drill"][:180] if card else "")
         text, model = _generate(payload)
         if (not isinstance(model, str) or not 10 <= len(text) <= 280 or
-                re.search(r"[0-9%％]|https?://|<[^>]*>|比分|胜率|必胜|必然|候选球种|(?:对手|对方)(?:在|的)?高点.{0,14}抢攻", text)):
+                re.search(r"[0-9%％]|https?://|<[^>]*>|比分|胜率|必胜|必然|候选球种", text)):
             result["fallback_reason"] = "invalid_output"
             return
         if not result["evidence"]:

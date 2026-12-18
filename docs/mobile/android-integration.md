@@ -35,7 +35,7 @@ Content-Type: application/json
 {"side":"near","query":"网前小球后对手怎么回？"}
 ```
 
-`mode=coach|report` 表示检索路径。`engine=llm` 表示当前回答含本机 Qwen2.5-VL-3B-Instruct 生成的训练建议，`model` 是所用模型。模型读取结构化片段、问题和报告摘要，视频不发给模型。原始统计、引用、样本量和版本由服务端保留。生成建议供训练参考，候选球种需要复核。
+`mode=coach|report` 表示检索路径。`engine=llm` 表示本机 Qwen2.5-VL-3B-Instruct 在证据允许的范围内选择了训练方案，并生成回看问题，`model` 是所用模型。模型读取结构化片段、问题和报告摘要，视频不发给模型。具体动作处方来自训练库。原始统计、引用、样本量和版本由服务端保留。建议供训练参考，候选球种需要复核。
 
 `engine=rules` 时仍显示 answer。若 `fallback_reason` 为 `no_evidence`，显示“没有匹配证据”。`busy`、`timeout`、`model_unavailable` 和 `invalid_output` 分别表示忙、超时、模型不可用和输出未通过检查。模型关闭时该字段可为空。使用本次响应内的 `evidence` 解析 `evidence_ids`，无证据时隐藏跳转。练习卡片按 `coach_cards[].drill` 和同卡 `evidence_ids` 关联。
 

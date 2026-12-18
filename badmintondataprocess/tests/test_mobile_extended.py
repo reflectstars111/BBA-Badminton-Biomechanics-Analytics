@@ -6,6 +6,22 @@ pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
 import httpx
 from badminton_data_process.mobile import coach, metadata
+from badminton_data_process.mobile.coach_server import Prompt, advice, options
+
+
+def test_generated_question_cannot_prescribe_an_unsupported_attack():
+    prompt = Prompt(side="near", query="怎么练", observation="", drill="",
+                    sequences=[[{"role": "对手", "stroke": "网前小球"}]])
+    choices = options(prompt)
+    assert set(choices) == {"A", "F"}
+    assert "上网" in advice("A|对手回放时，你的拍头是否已抬起？", choices)
+    assert not advice("C|对手回放时，你是否准备进攻？", choices)
+    assert not advice("A|若对手回放你就直接杀球？", choices)
+    assert not advice("A|你已经赢了10分？", choices)
+    prompt.sequences = [[{"role": "对手", "stroke": "杀球"}]]
+    assert set(options(prompt)) == {"B", "F"}
+    prompt.sequences = [[{"role": "本方", "stroke": "杀球"}]]
+    assert set(options(prompt)) == {"C", "F"}
 
 
 def segment(key, start, end):

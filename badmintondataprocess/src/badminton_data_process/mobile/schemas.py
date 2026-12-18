@@ -1,7 +1,7 @@
 """Public mobile response models. Fields containing local paths never cross this boundary."""
 
 from typing import Literal
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ErrorDetail(BaseModel):
@@ -90,6 +90,52 @@ class Event(BaseModel):
     angles_2d_deg: dict[str, float]
 
 
+class RallyQuality(BaseModel):
+    confidence: Literal["high", "medium", "low", "unknown"]
+    score: int | None = Field(ge=0, le=100)
+    grade: Literal["good", "review", "poor", "unavailable"]
+    reasons: list[str]
+    coverage: dict[str, float | None]
+    calibration_ok: bool | None
+
+
+class Chart(BaseModel):
+    key: str
+    url: str
+    side: Literal["near", "far", "both", "none", "unknown"]
+    rally_id: str | None
+    scope: Literal["match", "rally", "unknown"]
+    metric: str
+
+
+class Segment(BaseModel):
+    rally_id: str
+    source_start_frame: int
+    source_end_frame: int
+    analysis_start_frame: int
+    analysis_end_frame: int
+    source_start_ms: int
+    source_end_ms: int
+    analysis_start_ms: int
+    analysis_end_ms: int
+
+
+class Timeline(BaseModel):
+    status: Literal["verified", "unavailable"]
+    reason: str | None
+    source_fps: float | None
+    analysis_fps: float | None
+    segments: list[Segment]
+
+
+class Seek(BaseModel):
+    mapped: bool
+    rally_id: str | None
+    source_ms: int | None
+    analysis_ms: int | None
+    reason: str | None
+
+
 class Rally(BaseModel):
     rally_id: str
     source_start_frame: int
@@ -100,6 +146,7 @@ class Rally(BaseModel):
     events: list[Event]
     phases: list[dict]
     estimated_speeds: list[dict]
+    quality: RallyQuality | None = None
 
 
 class Player(BaseModel):
@@ -156,6 +203,8 @@ class Report(BaseModel):
     media_url: str
     analysis_video_url: str | None
     charts: dict[str, str]
+    chart_metadata: list[Chart] = Field(default_factory=list)
+    timeline: Timeline | None = None
     players: list[Player]
     strokes: list[StrokeCount]
     initiative: Initiative
@@ -167,6 +216,9 @@ class Report(BaseModel):
 
 
 class Answer(BaseModel):
+    engine: Literal["rules", "llm"] = "rules"
+    model: str | None = None
+    fallback_reason: str | None = None
     answer: str
     mode: str
     sample_size: int

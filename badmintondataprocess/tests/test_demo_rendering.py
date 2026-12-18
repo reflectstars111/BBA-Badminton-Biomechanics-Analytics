@@ -357,6 +357,10 @@ def test_render_demo_combines_rally_videos(tmp_path: Path, monkeypatch) -> None:
 
     assert result["rallies"] == 2
     assert result["frames"] == 4
+    from badminton_data_process.core.io import read_json
+    assert read_json(output.with_suffix(".timeline.json"))["segments"] == [
+        {"rally_id": "001", "frames": 2}, {"rally_id": "002", "frames": 2}
+    ]
     assert summary_calls == ["001", "002"]
     assert output.stat().st_size > 0
     capture = cv2.VideoCapture(str(output))

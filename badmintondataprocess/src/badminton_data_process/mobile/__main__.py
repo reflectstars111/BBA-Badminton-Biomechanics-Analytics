@@ -9,6 +9,7 @@ from .store import Problem, Store
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("upgrade-reports", help="Add metadata to previously completed reports")
     serve = commands.add_parser("serve")
     serve.add_argument("--port", type=int, default=8788)
     serve.add_argument("--host", default="127.0.0.1")
@@ -18,7 +19,11 @@ def main():
     account.add_argument("username")
     args = parser.parse_args()
     store = Store.env().init()
-    if args.command == "serve":
+    if args.command == "upgrade-reports":
+        from .metadata import upgrade
+
+        print("Updated reports:", upgrade(store))
+    elif args.command == "serve":
         import uvicorn
         from .api import create_app
 

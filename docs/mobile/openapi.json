@@ -1388,6 +1388,143 @@
         }
       }
     },
+    "/api/v1/analyses/{id}/seek": {
+      "get": {
+        "summary": "Seek",
+        "operationId": "seek_api_v1_analyses__id__seek_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id"
+            }
+          },
+          {
+            "name": "from_track",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "source",
+                "analysis"
+              ],
+              "type": "string",
+              "title": "From Track"
+            }
+          },
+          {
+            "name": "time_ms",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "title": "Time Ms"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Seek"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        }
+      }
+    },
     "/api/v1/analyses/{id}/questions": {
       "post": {
         "summary": "Ask",
@@ -2042,6 +2179,37 @@
       },
       "Answer": {
         "properties": {
+          "engine": {
+            "type": "string",
+            "enum": [
+              "rules",
+              "llm"
+            ],
+            "title": "Engine",
+            "default": "rules"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "fallback_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Reason"
+          },
           "answer": {
             "type": "string",
             "title": "Answer"
@@ -2137,6 +2305,63 @@
           "tendencies"
         ],
         "title": "Card"
+      },
+      "Chart": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "near",
+              "far",
+              "both",
+              "none",
+              "unknown"
+            ],
+            "title": "Side"
+          },
+          "rally_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rally Id"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "match",
+              "rally",
+              "unknown"
+            ],
+            "title": "Scope"
+          },
+          "metric": {
+            "type": "string",
+            "title": "Metric"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "url",
+          "side",
+          "rally_id",
+          "scope",
+          "metric"
+        ],
+        "title": "Chart"
       },
       "Credentials": {
         "properties": {
@@ -2707,6 +2932,16 @@
             },
             "type": "array",
             "title": "Estimated Speeds"
+          },
+          "quality": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RallyQuality"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -2722,6 +2957,85 @@
           "estimated_speeds"
         ],
         "title": "Rally"
+      },
+      "RallyQuality": {
+        "properties": {
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "unknown"
+            ],
+            "title": "Confidence"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "grade": {
+            "type": "string",
+            "enum": [
+              "good",
+              "review",
+              "poor",
+              "unavailable"
+            ],
+            "title": "Grade"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons"
+          },
+          "coverage": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Coverage"
+          },
+          "calibration_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calibration Ok"
+          }
+        },
+        "type": "object",
+        "required": [
+          "confidence",
+          "score",
+          "grade",
+          "reasons",
+          "coverage",
+          "calibration_ok"
+        ],
+        "title": "RallyQuality"
       },
       "Report": {
         "properties": {
@@ -2772,6 +3086,23 @@
             },
             "type": "object",
             "title": "Charts"
+          },
+          "chart_metadata": {
+            "items": {
+              "$ref": "#/components/schemas/Chart"
+            },
+            "type": "array",
+            "title": "Chart Metadata"
+          },
+          "timeline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timeline"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "players": {
             "items": {
@@ -2850,6 +3181,120 @@
           "evidence"
         ],
         "title": "Report"
+      },
+      "Seek": {
+        "properties": {
+          "mapped": {
+            "type": "boolean",
+            "title": "Mapped"
+          },
+          "rally_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rally Id"
+          },
+          "source_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ms"
+          },
+          "analysis_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Ms"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mapped",
+          "rally_id",
+          "source_ms",
+          "analysis_ms",
+          "reason"
+        ],
+        "title": "Seek"
+      },
+      "Segment": {
+        "properties": {
+          "rally_id": {
+            "type": "string",
+            "title": "Rally Id"
+          },
+          "source_start_frame": {
+            "type": "integer",
+            "title": "Source Start Frame"
+          },
+          "source_end_frame": {
+            "type": "integer",
+            "title": "Source End Frame"
+          },
+          "analysis_start_frame": {
+            "type": "integer",
+            "title": "Analysis Start Frame"
+          },
+          "analysis_end_frame": {
+            "type": "integer",
+            "title": "Analysis End Frame"
+          },
+          "source_start_ms": {
+            "type": "integer",
+            "title": "Source Start Ms"
+          },
+          "source_end_ms": {
+            "type": "integer",
+            "title": "Source End Ms"
+          },
+          "analysis_start_ms": {
+            "type": "integer",
+            "title": "Analysis Start Ms"
+          },
+          "analysis_end_ms": {
+            "type": "integer",
+            "title": "Analysis End Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rally_id",
+          "source_start_frame",
+          "source_end_frame",
+          "analysis_start_frame",
+          "analysis_end_frame",
+          "source_start_ms",
+          "source_end_ms",
+          "analysis_start_ms",
+          "analysis_end_ms"
+        ],
+        "title": "Segment"
       },
       "StrokeCount": {
         "properties": {
@@ -3003,6 +3448,67 @@
           "updated_at"
         ],
         "title": "Task"
+      },
+      "Timeline": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "unavailable"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "source_fps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Fps"
+          },
+          "analysis_fps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Fps"
+          },
+          "segments": {
+            "items": {
+              "$ref": "#/components/schemas/Segment"
+            },
+            "type": "array",
+            "title": "Segments"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "reason",
+          "source_fps",
+          "analysis_fps",
+          "segments"
+        ],
+        "title": "Timeline"
       },
       "Upload": {
         "properties": {

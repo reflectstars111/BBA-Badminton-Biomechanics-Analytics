@@ -121,6 +121,19 @@ def test_published_routes_and_auth_contract(client):
         assert fields(checked_in) == fields(spec)
 
 
+def test_seek_requires_task_ownership(client, store, monkeypatch):
+    monkeypatch.setattr(media, "validate_preview", lambda *args: None)
+    headers, params, _ = seed(store)
+    task = client.post(BASE + "/analyses", headers={**headers, "Idempotency-Key": "seek"}, json=params).json()
+    url = BASE + "/analyses/" + task["analysis_id"] + "/seek?from_track=source&time_ms=123"
+    assert client.get(url, headers=headers).status_code == 409
+    with store.connect(True) as db:
+        db.execute("UPDATE jobs SET revision=1,report='{}' WHERE id=?", (task["analysis_id"],))
+    assert client.get(url).status_code == 401
+    assert client.get(url, headers=identify(store)[1]).status_code == 404
+    assert client.get(url, headers=headers).json()["mapped"] is False
+
+
 def test_expired_session_and_invalid_replay(client, store):
     headers, _, url = seed(store)
     with store.connect(True) as db:

@@ -16,7 +16,7 @@ from badminton_data_process.calibration.reference import (
     COURT_WIDTH_M,
     STANDARD_COURT,
 )
-from badminton_data_process.core.io import ensure_parent, read_csv_rows, read_json
+from badminton_data_process.core.io import ensure_parent, read_csv_rows, read_json, write_json
 from badminton_data_process.tracking.player.pose import (
     pose_keypoints_from_json,
     skeleton_segments,
@@ -787,6 +787,7 @@ def render_demo(
 
     rendered_frames = 0
     rendered_rallies = 0
+    segments = []
     try:
         for rally_index, (rally, video_path) in enumerate(selected, start=1):
             video_stem = video_path.stem
@@ -987,12 +988,15 @@ def render_demo(
             capture.release()
             if frame_id:
                 rendered_rallies += 1
+                segments.append(dict(rally_id=rally_id, frames=frame_id))
     finally:
         writer.release()
 
     if rendered_frames == 0:
         output_video.unlink(missing_ok=True)
         raise RuntimeError("No frames were rendered from the selected rally videos")
+    # Record only frames actually written, including partially decoded clips.
+    write_json(output_video.with_suffix(".timeline.json"), dict(fps=output_fps, segments=segments))
     return {
         "output_video": str(output_video),
         "rallies": rendered_rallies,

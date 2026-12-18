@@ -11,6 +11,7 @@ from ..core.schemas import STAGE_ORDER
 from ..webui.adapter import submit_web_analysis, WebAnalysisRequest
 from ..webui.app import estimate_remaining_seconds
 from .schemas import Report
+from . import metadata
 from .reports import project, report_status, ReviewSession, run_path
 
 LOG = logging.getLogger("bba.mobile")
@@ -117,17 +118,20 @@ def execute(store, job):
                 db.execute("SELECT info FROM uploads WHERE id=?", (job["upload"],)).fetchone()[0]
             )
         result = project(ReviewSession(run, []), job, upload, {}, 1)
+        video = run / raw["match"]["analysis_video"]
+        result["timeline"] = metadata.video_timeline(video, result["rallies"])
+        metadata.add_quality(run, result["rallies"])
         with store.connect(True) as db:
 
             def register(path, mime):
                 return store.register_media(db, job["owner"], job["upload"], path, mime)
 
-            video = run / raw["match"]["analysis_video"]
             result["analysis_video_url"] = register(video, "video/mp4") if video.is_file() else None
             result["charts"] = {
                 path.stem: register(path, "image/png")
                 for path in sorted((run / "outputs/tracking_charts").glob("*.png"))
             }
+            result["chart_metadata"] = list(metadata.charts(result["charts"], result["rallies"], result["scope"]))
             state, reason = report_status(result)
             db.execute(
                 """UPDATE jobs SET status=?,stage='demo_rendering',progress=100,reason=?,

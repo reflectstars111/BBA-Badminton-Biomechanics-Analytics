@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException
 
-from . import media, reports, schemas, worker
+from . import media, metadata, reports, schemas, worker
 from .store import Problem, Store, digest, dump, missing, owned, uid
 
 Kind = Literal["uncut", "clipped"]
@@ -340,6 +340,11 @@ def create_app(store=None):
     @api.get("/analyses/{id}/report", response_model=schemas.Report)
     def report(job=Depends(finished)):
         return Response(job["report"], media_type="application/json")
+
+    @api.get("/analyses/{id}/seek", response_model=schemas.Seek)
+    def seek(from_track: Literal["source", "analysis"], time_ms: int = Query(ge=0),
+             job=Depends(finished)):
+        return metadata.seek(json.loads(job["report"]).get("timeline"), from_track, time_ms)
 
     @api.post("/analyses/{id}/questions", response_model=schemas.Answer)
     def ask(body: Question, job=Depends(finished)):

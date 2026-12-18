@@ -8,6 +8,7 @@ from ..core.io import read_csv_rows, read_json
 from ..tactics import agent, coach_tools, turns
 from ..webui.coach_session import CoachSession
 from .store import Problem, digest
+from . import metadata, coach
 
 
 class ReviewSession(CoachSession):
@@ -223,6 +224,13 @@ def project(session, job, upload, media, revision):
 
 def answer(store, job, question):
     report = json.loads(job["report"])
+    result = retrieve(store, job, question, report)
+    if store.ai:
+        coach.expand(result, report, question)
+    return result
+
+
+def retrieve(store, job, question, report):
     cases = []
     if any(
         key in question.query
@@ -254,7 +262,7 @@ def answer(store, job, question):
     else:
         session = ReviewSession(run_path(store, job), json.loads(job["actions"]))
         try:
-            text, cases = coach_tools.answer(session, question.side, question.query, use_model=store.ai)
+            text, cases = coach_tools.answer(session, question.side, question.query, use_model=False)
         except ValueError:
             text = "请明确球种或复盘主题，例如「吊球后对手怎么回」或「攻防转折」。"
     lookup = {r["rally_id"]: {e["frame"]: e for e in r["events"]} for r in report["rallies"]}
@@ -288,7 +296,11 @@ def revise(store, job, upload, change):
         raise Problem(422, "INVALID_ACTION", "请核对回合、帧号、操作与球种。") from None
     old = json.loads(job["report"])
     media = {k: old[k] for k in ("analysis_video_url", "charts")}
-    return session.actions, project(session, job, upload, media, job["revision"] + 1)
+    result = project(session, job, upload, media, job["revision"] + 1)
+    result["timeline"] = old.get("timeline")
+    result["chart_metadata"] = old.get("chart_metadata", [])
+    metadata.add_quality(run_path(store, job), result["rallies"])
+    return session.actions, result
 
 
 def conflict():

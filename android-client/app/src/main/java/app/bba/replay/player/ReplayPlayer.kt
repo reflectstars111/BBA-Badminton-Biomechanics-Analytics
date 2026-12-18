@@ -47,35 +47,56 @@ internal data class ReplayBookmark(
 
 internal val replaySpeeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f)
 
+internal interface ReplayControls {
+    val track: VideoTrack
+    val sourceDuration: Long?
+    val sourcePosition: Long
+    val hasAnalysis: Boolean
+    val position: Long
+    val duration: Long
+    val isPlaying: Boolean
+    val hasPlaybackIntent: Boolean
+    val failed: Boolean
+    val speed: Float
+    fun selectTrack(target: VideoTrack)
+    fun seekSource(target: Long)
+    fun playSourceWindow(window: ReplayWindow)
+    fun canSeekSource(target: Long): Boolean
+    fun pause()
+    fun seekPaused(target: Long)
+    fun togglePlayback()
+    fun changeSpeed(value: Float)
+}
+
 internal class ReplaySession(
     val player: ExoPlayer,
     private val sourceUrl: String,
     private val analysisUrl: String?,
     restored: ReplayBookmark,
-) {
-    var track by mutableStateOf(restored.track.takeIf { analysisUrl != null } ?: VideoTrack.SOURCE)
+) : ReplayControls {
+    override var track by mutableStateOf(restored.track.takeIf { analysisUrl != null } ?: VideoTrack.SOURCE)
         private set
-    var sourceDuration by mutableStateOf<Long?>(null)
+    override var sourceDuration by mutableStateOf<Long?>(null)
         private set
     private var sourceBookmark by mutableLongStateOf(restored.sourceMs)
     private var analysisBookmark = restored.analysisMs
-    val sourcePosition: Long get() = if (track == VideoTrack.SOURCE) position else sourceBookmark
-    val hasAnalysis: Boolean get() = analysisUrl != null
-    var position by mutableLongStateOf(0L)
+    override val sourcePosition: Long get() = if (track == VideoTrack.SOURCE) position else sourceBookmark
+    override val hasAnalysis: Boolean get() = analysisUrl != null
+    override var position by mutableLongStateOf(0L)
         private set
-    var duration by mutableLongStateOf(C.TIME_UNSET)
+    override var duration by mutableLongStateOf(C.TIME_UNSET)
         private set
-    var isPlaying by mutableStateOf(false)
+    override var isPlaying by mutableStateOf(false)
         private set
-    var hasPlaybackIntent by mutableStateOf(false)
+    override var hasPlaybackIntent by mutableStateOf(false)
         private set
     var buffering by mutableStateOf(true)
         private set
     var videoRendered by mutableStateOf(false)
         private set
-    var failed by mutableStateOf(false)
+    override var failed by mutableStateOf(false)
         private set
-    var speed by mutableFloatStateOf(restored.speed)
+    override var speed by mutableFloatStateOf(restored.speed)
         private set
     private var stopAt: Long? = null
 
@@ -104,13 +125,13 @@ internal class ReplaySession(
         else if (position >= end || player.playbackState == Player.STATE_ENDED) seekPaused(end)
     }
 
-    fun pause() {
+    override fun pause() {
         stopAt = null
         player.pause()
         sync()
     }
 
-    fun seekPaused(target: Long) {
+    override fun seekPaused(target: Long) {
         pause()
         player.seekTo(target)
         sync()
@@ -121,13 +142,13 @@ internal class ReplaySession(
         player.setPlaybackSpeed(speed)
     }
 
-    fun selectTrack(target: VideoTrack) {
+    override fun selectTrack(target: VideoTrack) {
         if (track == target || (target == VideoTrack.ANALYSIS && analysisUrl == null)) return
         saveCurrentTrack()
         selectMedia(target, if (target == VideoTrack.SOURCE) sourceBookmark else analysisBookmark)
     }
 
-    fun seekSource(target: Long) {
+    override fun seekSource(target: Long) {
         if (!canSeekSource(target)) return
         if (track == VideoTrack.SOURCE) seekPaused(target) else {
             saveCurrentTrack()
@@ -135,7 +156,7 @@ internal class ReplaySession(
         }
     }
 
-    fun playSourceWindow(window: ReplayWindow) {
+    override fun playSourceWindow(window: ReplayWindow) {
         if (!canSeekSource(window.endMs)) return
         if (window.shots.size == 1) {
             seekSource(window.endMs)
@@ -147,7 +168,7 @@ internal class ReplaySession(
         sync()
     }
 
-    fun canSeekSource(target: Long): Boolean =
+    override fun canSeekSource(target: Long): Boolean =
         target >= 0 && (sourceDuration?.let { target < it } ?: true) &&
             (track != VideoTrack.SOURCE || !failed)
 
@@ -174,7 +195,7 @@ internal class ReplaySession(
         player.prepare()
     }
 
-    fun togglePlayback() {
+    override fun togglePlayback() {
         if (hasPlaybackIntent) {
             pause()
         } else {
@@ -184,7 +205,7 @@ internal class ReplaySession(
         }
     }
 
-    fun changeSpeed(value: Float) {
+    override fun changeSpeed(value: Float) {
         speed = value
         player.setPlaybackSpeed(speed)
     }
@@ -257,11 +278,33 @@ private fun createPlayer(context: Context, client: OkHttpClient, localDemo: Bool
 
 @OptIn(UnstableApi::class)
 @Composable
+internal fun ReplayVideoSurface(session: ReplaySession) {
+    AndroidView(
+        factory = { context ->
+            (LayoutInflater.from(context).inflate(R.layout.replay_surface, null) as PlayerView).apply {
+                useController = false
+                setShutterBackgroundColor(Color.BLACK)
+                player = session.player
+            }
+        },
+        modifier = Modifier.fillMaxSize().testTag(if (session.videoRendered) "video-rendered" else "video"),
+        onReset = null,
+        onRelease = { it.player = null },
+        update = { it.player = session.player },
+    )
+    when {
+        session.failed -> Button(session::retry) { Text("视频无法播放，重试") }
+        session.buffering || !session.videoRendered -> CircularProgressIndicator(Modifier.size(30.dp))
+    }
+}
+
+@Composable
 internal fun ReplayPlayer(
-    session: ReplaySession,
+    session: ReplayControls,
     fullscreen: Boolean,
     previous: (() -> Unit)? = null,
     next: (() -> Unit)? = null,
+    surface: @Composable () -> Unit,
     onFullscreen: () -> Unit,
 ) {
     var showSpeeds by remember { mutableStateOf(false) }
@@ -273,23 +316,7 @@ internal fun ReplayPlayer(
             else Modifier.fillMaxWidth().aspectRatio(16f / 9).background(ComposeColor.Black),
             contentAlignment = Alignment.Center,
         ) {
-            AndroidView(
-                factory = { context ->
-                    (LayoutInflater.from(context).inflate(R.layout.replay_surface, null) as PlayerView).apply {
-                        useController = false
-                        setShutterBackgroundColor(Color.BLACK)
-                        player = session.player
-                    }
-                },
-                modifier = Modifier.fillMaxSize().testTag(if (session.videoRendered) "video-rendered" else "video"),
-                onReset = null,
-                onRelease = { it.player = null },
-                update = { it.player = session.player },
-            )
-            when {
-                session.failed -> Button(session::retry) { Text("视频无法播放，重试") }
-                session.buffering || !session.videoRendered -> CircularProgressIndicator(Modifier.size(30.dp))
-            }
+            surface()
         }
         if (duration > 0) {
             Slider(

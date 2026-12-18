@@ -1,7 +1,22 @@
+buildscript {
+    if (project.findProperty("android.experimental.enableScreenshotTest") == "true") {
+        repositories {
+            google()
+            mavenCentral()
+        }
+        dependencies {
+            classpath("com.android.compose.screenshot:com.android.compose.screenshot.gradle.plugin:0.0.1-alpha16")
+        }
+    }
+}
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+val enablePreviews = providers.gradleProperty("android.experimental.enableScreenshotTest").orNull == "true"
+if (enablePreviews) apply(plugin = "com.android.compose.screenshot")
 
 abstract class PrepareDemoMedia : DefaultTask() {
     @get:InputFile
@@ -25,14 +40,15 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("debug")
 }
 
 android {
+    if (enablePreviews) experimentalProperties["android.experimental.enableScreenshotTest"] = true
     namespace = "app.bba.replay"
     compileSdk = 36
     defaultConfig {
         applicationId = "app.bba.replay"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.3.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     fun endpoint(property: String): String {
@@ -86,6 +102,11 @@ dependencies {
     androidTestImplementation(libs.compose.test)
     androidTestImplementation(libs.test.junit)
     debugImplementation(libs.compose.test.manifest)
+    if (enablePreviews) {
+        add("screenshotTestImplementation", platform(libs.compose.bom))
+        add("screenshotTestImplementation", "com.android.tools.screenshot:screenshot-validation-api:0.0.1-alpha16")
+        add("screenshotTestImplementation", "androidx.compose.ui:ui-tooling")
+    }
 }
 
 tasks.withType<Test>().configureEach {

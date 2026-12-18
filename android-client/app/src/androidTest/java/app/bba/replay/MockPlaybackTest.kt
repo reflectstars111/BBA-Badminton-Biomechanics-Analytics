@@ -13,6 +13,8 @@ class MockPlaybackTest {
 
     @OptIn(ExperimentalTestApi::class)
     @Test fun coachPlaysGroupAndEachShotPauses() {
+        compose.onNodeWithText("我的").performClick()
+        compose.onNodeWithText("HTTP Mock 本机模拟").performClick()
         compose.onNodeWithText("查看示例报告").performClick()
         compose.waitUntilExactlyOneExists(hasTestTag("video-rendered"), 45_000)
         compose.onNodeWithText("AI 教练").performClick()

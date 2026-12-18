@@ -16,8 +16,8 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: ReplaySession) {
-    var panel by rememberSaveable { mutableIntStateOf(0) }
+internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: ReplayControls, initialPanel: Int = 0, initialItem: Int = 0) {
+    var panel by rememberSaveable { mutableIntStateOf(initialPanel) }
     var selectedRally by rememberSaveable { mutableStateOf<String?>(null) }
     var sideFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var turnSide by rememberSaveable { mutableStateOf<String?>(null) }
@@ -37,7 +37,7 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
         }
         if (opposition && panel == 1) {
             InitiativePanel(report, session, turnSide, { turnSide = it }, opener, { opener = it },
-                outcome, { outcome = it }, openWindow, { openWindow = it })
+                outcome, { outcome = it }, openWindow, { openWindow = it }, initialItem)
         } else {
             val timelines = remember(report) { rallies.associate { it.id to report.timeline(it) } }
             val playing by remember(rallies, session) {
@@ -49,7 +49,7 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
                 derivedStateOf { playing?.let { currentEvent(timelines[it.id].orEmpty(), it.id, session.position) } }
             }
             val opened = playing?.id ?: selectedRally
-            val list = rememberLazyListState()
+            val list = rememberLazyListState(initialFirstVisibleItemIndex = initialItem)
             val scope = rememberCoroutineScope()
             LaunchedEffect(playing?.id) {
                 val current = playing ?: return@LaunchedEffect
@@ -157,9 +157,10 @@ internal fun SideFilters(sides: List<String>, selected: String?, onSelect: (Stri
 
 @Composable
 private fun InitiativePanel(
-    report: ReplayReport, session: ReplaySession, side: String?, pickSide: (String?) -> Unit,
+    report: ReplayReport, session: ReplayControls, side: String?, pickSide: (String?) -> Unit,
     opener: String?, pickOpener: (String?) -> Unit, outcome: TurnOutcome?, pickOutcome: (TurnOutcome?) -> Unit,
     openWindow: String?, pickWindow: (String?) -> Unit,
+    initialItem: Int,
 ) {
     val turns = remember(report) { report.turnEvidence() }
     val sideTurns = turns.filter { side == null || it.side == side }
@@ -167,7 +168,7 @@ private fun InitiativePanel(
     val byOpener = sideTurns.filter { opener == null || (it.opener ?: "待核") == opener }
     val visible = byOpener.filter { outcome == null || it.outcome == outcome }
     val summary = if (side == null) report.initiative else report.initiativeBySide[side]
-    LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(state = rememberLazyListState(initialFirstVisibleItemIndex = initialItem), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item("initiative-summary") {
             SectionTitle("第三拍主动权")
             if (report.scope == "dual_side") SideFilters(report.availableSides(), side, { pickSide(it); pickOpener(null) }, "全场")
@@ -248,7 +249,7 @@ private fun <T> ChoiceMenu(label: String, current: String, entries: List<Pair<T,
 
 @Composable
 internal fun EvidenceCard(
-    window: ReplayWindow, index: Int, session: ReplaySession, expanded: Boolean, onExpand: () -> Unit,
+    window: ReplayWindow, index: Int, session: ReplayControls, expanded: Boolean, onExpand: () -> Unit,
     tactical: Boolean = false,
     playLabel: String = "回看第 ${index + 1} 组",
     showPressure: Boolean = tactical,

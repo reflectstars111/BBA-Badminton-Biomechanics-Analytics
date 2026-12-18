@@ -22,8 +22,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.bba.replay.data.*
 import app.bba.replay.player.*
+import okhttp3.OkHttpClient
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ReportScreen(
     id: String, repository: ReportRepository, mock: Boolean, activity: Activity, back: () -> Unit,
@@ -37,8 +37,16 @@ internal fun ReportScreen(
     var analysisSelected by rememberSaveable(id) { mutableStateOf(false) }
     var speed by rememberSaveable(id) { mutableFloatStateOf(1f) }
     val report = state.report
-    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val savedTabs = rememberSaveableStateHolder()
+    val session = if (report != null) rememberReplaySession(
+        report.sourceUrl, report.analysisVideoUrl, repository.mediaClient,
+        ReplayBookmark(if (analysisSelected) VideoTrack.ANALYSIS else VideoTrack.SOURCE, sourceMs, analysisMs, speed),
+        localDemo = report.localDemo,
+    ) {
+        sourceMs = it.sourceMs
+        analysisMs = it.analysisMs
+        analysisSelected = it.track == VideoTrack.ANALYSIS
+        speed = it.speed
+    } else null
 
     BackHandler(fullscreen) { fullscreen = false }
     DisposableEffect(activity, fullscreen) {
@@ -46,6 +54,36 @@ internal fun ReportScreen(
         if (fullscreen) activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         onDispose { if (fullscreen) activity.requestedOrientation = previous }
     }
+    ReportPage(state, repository.mediaClient, session, mock, tab, { tab = it },
+        fullscreen, { fullscreen = !fullscreen }, back,
+        model::ask, model::retry, model::changeSide, model::refresh) {
+        if (session != null) ReplayVideoSurface(session)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ReportPage(
+    state: ReportState,
+    mediaClient: OkHttpClient,
+    playback: ReplayControls?,
+    mock: Boolean,
+    tab: Int,
+    selectTab: (Int) -> Unit,
+    fullscreen: Boolean,
+    toggleFullscreen: () -> Unit,
+    back: () -> Unit,
+    ask: (String, String) -> Unit,
+    retry: (CoachTurn) -> Unit,
+    switch: () -> Unit,
+    refresh: () -> Unit,
+    initialRallyPanel: Int = 0,
+    initialBodyItem: Int = 0,
+    videoSurface: @Composable () -> Unit,
+) {
+    val report = state.report
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val savedTabs = rememberSaveableStateHolder()
 
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         if (!fullscreen) {
@@ -59,23 +97,18 @@ internal fun ReportScreen(
                     }
                 },
                 navigationIcon = { IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回比赛") } },
-                actions = { if (mock) MockLabel(Modifier.padding(end = 12.dp)) },
+                actions = {
+                    if (mock) MockLabel(Modifier.padding(end = 12.dp), if (report?.localDemo == true) "离线演示" else "模拟数据")
+                },
             )
         }
-        if (report == null) {
+        if (report == null || playback == null) {
             Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
                 if (state.loading) CircularProgressIndicator()
-                else MessageCard(state.error ?: "暂无报告", "重试", model::refresh)
+                else MessageCard(state.error ?: "暂无报告", "重试", refresh)
             }
         } else {
-            val session = rememberReplaySession(report.sourceUrl, report.analysisVideoUrl, repository.mediaClient,
-                ReplayBookmark(if (analysisSelected) VideoTrack.ANALYSIS else VideoTrack.SOURCE, sourceMs, analysisMs, speed),
-                localDemo = report.localDemo) {
-                sourceMs = it.sourceMs
-                analysisMs = it.analysisMs
-                analysisSelected = it.track == VideoTrack.ANALYSIS
-                speed = it.speed
-            }
+            val session = playback
             val rallies = remember(report) { report.rallies.sortedBy(Rally::startMs) }
             val timeline = remember(report) { rallies.flatMap(report::timeline).sortedBy(TimedEvent::ms) }
             val previous by remember(timeline, session) {
@@ -104,9 +137,8 @@ internal fun ReportScreen(
                     Box(if (full) Modifier.weight(1f) else Modifier.clip(RoundedCornerShape(14.dp))) {
                         ReplayPlayer(session, full,
                             previous?.takeIf(session::canSeekSource)?.let { at -> { session.seekSource(at) } },
-                            next?.takeIf(session::canSeekSource)?.let { at -> { session.seekSource(at) } }) {
-                            fullscreen = !fullscreen
-                        }
+                            next?.takeIf(session::canSeekSource)?.let { at -> { session.seekSource(at) } },
+                            surface = videoSurface, onFullscreen = toggleFullscreen)
                     }
                 }
             }
@@ -130,27 +162,29 @@ internal fun ReportScreen(
                         }
                     }
                     PrimaryTabRow(selectedTabIndex = tab) {
-                        listOf("数据概览", "回合复盘", "AI 教练").forEachIndexed { index, title ->
-                            Tab(selected = tab == index, onClick = { tab = index }, text = { Text(title) })
-                        }
+                        listOf("数据概览", "回合复盘", if (report.usesSingleSideSummary()) "数据摘要" else "AI 教练")
+                            .forEachIndexed { index, title ->
+                                Tab(selected = tab == index, onClick = { selectTab(index) }, text = { Text(title) })
+                            }
                     }
                     if (state.error != null) {
-                        TextButton(model::refresh) { Text("${state.error}  重试") }
+                        TextButton(refresh) { Text("${state.error}  重试") }
                     } else if (state.loading) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                     savedTabs.SaveableStateProvider("${report.id}/${report.revision}/${report.scope}/$tab") {
                         when (tab) {
-                            0 -> ReportOverview(report, session.sourceDuration, repository.mediaClient)
-                            1 -> RallyReview(report, rallies, session)
-                            2 -> CoachTab(report, state, session, model::ask, model::retry, model::changeSide, model::refresh)
+                            0 -> ReportOverview(report, session.sourceDuration, mediaClient, initialBodyItem)
+                            1 -> RallyReview(report, rallies, session, initialRallyPanel, initialBodyItem)
+                            2 -> CoachTab(report, state, session, ask, retry, switch, refresh, initialBodyItem)
                         }
                     }
                 }
             }
             when {
                 fullscreen -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                    if (mock) MockLabel(Modifier.align(Alignment.End).padding(end = 12.dp))
+                    if (mock) MockLabel(Modifier.align(Alignment.End).padding(end = 12.dp),
+                        if (report.localDemo) "离线演示" else "模拟数据")
                     Box(Modifier.weight(1f)) { video(true) }
                 }
                 landscape -> Row(Modifier.fillMaxSize().padding(horizontal = 12.dp),

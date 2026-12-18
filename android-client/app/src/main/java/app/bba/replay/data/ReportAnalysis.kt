@@ -131,6 +131,34 @@ internal fun ReplayReport.canShowEvidence(entry: Evidence): Boolean =
 internal fun ReplayReport.visibleCharts(): List<ReportChart> =
     if (scope == "dual_side") charts else charts.filter { it.side in availableSides() }
 
+internal fun ReplayReport.hasUnassignedCharts(): Boolean =
+    availableSides().size == 1 && charts.any { it.side !in listOf("near", "far") }
+
+internal fun ReplayReport.usesSingleSideSummary(): Boolean = !localDemo && availableSides().size == 1
+
+internal fun ReplayReport.singleSideSummary(side: String): List<String> {
+    if (side !in availableSides() || availableSides().size != 1) return emptyList()
+    val player = players.singleOrNull { it.side == side && it.eligibility != "not_eligible" }
+    val counts = strokes.filter { it.side == side }
+    val result = mutableListOf<String>()
+    if (player != null) {
+        fun addMetric(label: String, value: Double?, unit: String) {
+            val valid = value?.takeIf { it.isFinite() && it >= 0 }
+            if (valid != null) result.add("$label ${metricText(valid, unit)} · ${eligibilityLabel(player.eligibility)}")
+        }
+        addMetric("移动距离", player.distance, "m")
+        addMetric("平均速度", player.averageSpeed, "m/s")
+        addMetric("最高速度", player.maximumSpeed, "m/s")
+        player.coverage?.takeIf { it.isFinite() && it in 0.0..1.0 }?.let {
+            result.add("追踪覆盖率 ${percentage(it)} · ${eligibilityLabel(player.eligibility)}")
+        }
+    }
+    if (counts.isNotEmpty() && counts.all { it.confirmed >= 0 && it.pending >= 0 }) {
+        result.add("球种统计 · 已确认 ${counts.sumOf { it.confirmed.toLong() }} 次 · 候选与待核 ${counts.sumOf { it.pending.toLong() }} 次")
+    }
+    return result
+}
+
 internal fun ReplayReport.canReviewOpposition(): Boolean =
     scope == "dual_side" && (turnEvidence().isNotEmpty() ||
         (listOfNotNull(initiative) + initiativeBySide.values).any {

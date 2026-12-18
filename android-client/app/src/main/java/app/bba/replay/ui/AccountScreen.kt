@@ -18,17 +18,51 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import app.bba.replay.BuildConfig
-import app.bba.replay.buildMockEnvironment
+import app.bba.replay.availableModes
+import app.bba.replay.buildDemoEnvironment
 import app.bba.replay.data.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
 internal fun BbaRoot(activity: Activity) {
-    val mock = remember { buildMockEnvironment() }
+    var storedMode by rememberSaveable { mutableStateOf(availableModes.first()) }
+    val mode = storedMode.takeIf { it in availableModes } ?: availableModes.first()
+    val switch: (RunMode) -> Unit = { if (it in availableModes) storedMode = it }
+    key(mode) {
+        if (mode.isReal) {
+            SessionViewModels {
+                RealRoot(activity, mode, switch)
+            }
+        } else {
+            val environment = remember(mode) { requireNotNull(buildDemoEnvironment(mode)) }
+            val files = remember(environment) {
+                environment.workflow?.let { AccountFiles(activity.applicationContext, "mock|${environment.mockEndpoint}") }
+            }
+            val coordinator = remember(environment, files) {
+                environment.workflow?.let { SubmissionCoordinator(it, requireNotNull(files).journal) }
+            }
+            SessionViewModels {
+                AppNavigation(environment, activity, coordinator, files, null, null, null,
+                    availableModes, switch, null, {})
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionViewModels(content: @Composable () -> Unit) {
+    val owner = remember { object : ViewModelStoreOwner {
+        override val viewModelStore = ViewModelStore()
+    } }
+    DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
+    CompositionLocalProvider(LocalViewModelStoreOwner provides owner, content = content)
+}
+
+@Composable
+private fun RealRoot(activity: Activity, mode: RunMode, switch: (RunMode) -> Unit) {
     val base = remember { BuildConfig.REAL_API_URL.toHttpUrlOrNull() }
     val manager: SessionManager = viewModel { SessionManager(activity.applicationContext, base) }
     val account by manager.state.collectAsStateWithLifecycle()
-    var useMock by rememberSaveable { mutableStateOf(mock != null) }
     val session = account.session
     val realFiles = remember(session, account.generation) { session?.let(manager::files) }
     val connection = remember(base, session, account.generation) {
@@ -39,41 +73,28 @@ internal fun BbaRoot(activity: Activity) {
         onDispose { connection?.cancelCalls() }
     }
     val real = remember(connection) {
-        connection?.let { AppEnvironment(RealReportRepository(it), workflow = RealWorkflowRepository(it)) }
+        connection?.let { AppEnvironment(mode, RealReportRepository(it), workflow = RealWorkflowRepository(it)) }
     }
-    val active = if (useMock) mock else real
-    val switch: (() -> Unit)? = if (mock == null) null else { { useMock = !useMock } }
-    val owner = if (useMock && mock != null) "mock|${mock.mockEndpoint}" else if (session != null) {
-        "real|$base|${session.userId}"
-    } else null
-
-    if (active != null && owner != null) key(owner, if (useMock) 0 else account.generation) {
-        val files = if (useMock) remember(owner) { AccountFiles(activity, owner) } else requireNotNull(realFiles)
-        val coordinator = remember(active, files) {
-            SubmissionCoordinator(requireNotNull(active.workflow), files.journal)
+    if (real != null && session != null && realFiles != null) key(session.userId, account.generation) {
+        val coordinator = remember(real, realFiles) {
+            SubmissionCoordinator(requireNotNull(real.workflow), realFiles.journal)
         }
-        val viewModels = remember { object : ViewModelStoreOwner {
-            override val viewModelStore = ViewModelStore()
-        } }
-        DisposableEffect(viewModels) { onDispose { viewModels.viewModelStore.clear() } }
-        CompositionLocalProvider(LocalViewModelStoreOwner provides viewModels) {
-            AppNavigation(active, activity, coordinator, files, account.health.takeUnless { useMock },
-                session?.username.takeUnless { useMock }, base?.host.takeUnless { useMock },
-                switch, if (useMock) null else manager::logout, manager::refreshHealth)
+        SessionViewModels {
+            AppNavigation(real, activity, coordinator, realFiles, account.health,
+                session.username, base?.host, availableModes, switch, manager::logout, manager::refreshHealth)
         }
     } else {
-        LoginScreen(
-            account, if (mock == null) "正式环境" else "测试环境", base?.host, switch, manager::login,
-        )
+        LoginScreen(account, mode, base?.host, availableModes, switch, manager::login)
     }
 }
 
 @Composable
-private fun LoginScreen(
+internal fun LoginScreen(
     account: AccountState,
-    environment: String,
+    mode: RunMode,
     host: String?,
-    switch: (() -> Unit)?,
+    modes: List<RunMode>,
+    switch: (RunMode) -> Unit,
     login: (String, String) -> Unit,
 ) {
     var username by rememberSaveable { mutableStateOf("") }
@@ -85,7 +106,7 @@ private fun LoginScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text("BBA 羽毛球复盘", style = MaterialTheme.typography.headlineLarge)
-        Text(environment, color = Lime)
+        Text(mode.label, color = Lime)
         if (host != null) {
             Text("登录 $host", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(),
@@ -107,6 +128,6 @@ private fun LoginScreen(
             MessageCard("此安装包尚未配置 HTTPS 服务地址。")
         }
         account.message?.let { MessageCard(it) }
-        if (switch != null) OutlinedButton(switch) { Text("进入模拟体验") }
+        ModeChoices(mode, modes, switch)
     }
 }

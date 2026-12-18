@@ -66,34 +66,42 @@ internal fun TaskHistory(
     }
 
     LaunchedEffect(repository) { refresh(true) }
+    TaskHistoryContent(tasks, cursor, latest, loading, resuming, issue, open,
+        refresh = { scope.launch { refresh(true) } },
+        more = { scope.launch { refresh(false) } },
+        resume = {
+            resuming = true
+            issue = null
+            scope.launch {
+                try {
+                    val task = coordinator.resume()
+                    latest = coordinator.latest()
+                    if (task != null) open(task.id)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    latest = coordinator.latest()
+                    issue = failureText(error)
+                } finally {
+                    resuming = false
+                }
+            }
+        })
+}
+
+@Composable
+internal fun TaskHistoryContent(
+    tasks: List<AnalysisTask>, cursor: String?, latest: TaskSubmission?, loading: Boolean, resuming: Boolean,
+    issue: String?, open: (String) -> Unit, refresh: () -> Unit, more: () -> Unit, resume: () -> Unit,
+) {
     Row {
         Text("比赛历史", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-        TextButton({ scope.launch { refresh(true) } }, enabled = !loading && !resuming) { Text("刷新历史") }
+        TextButton(refresh, enabled = !loading && !resuming) { Text("刷新历史") }
     }
     latest?.let { saved ->
         if (saved.analysisId == null || tasks.none { it.id == saved.analysisId }) {
             Button(
-                {
-                    val id = saved.analysisId
-                    if (id != null) open(id) else {
-                        resuming = true
-                        issue = null
-                        scope.launch {
-                            try {
-                                val task = coordinator.resume()
-                                latest = coordinator.latest()
-                                if (task != null) open(task.id)
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (error: Exception) {
-                                latest = coordinator.latest()
-                                issue = failureText(error)
-                            } finally {
-                                resuming = false
-                            }
-                        }
-                    }
-                },
+                { saved.analysisId?.let(open) ?: resume() },
                 enabled = !resuming, modifier = Modifier.fillMaxWidth(),
             ) { Text(if (saved.analysisId == null) "恢复未确认的提交" else "查看最近任务") }
         }
@@ -112,7 +120,7 @@ internal fun TaskHistory(
             }
         }
     }
-    if (cursor != null) OutlinedButton({ scope.launch { refresh(false) } }, enabled = !loading) { Text("加载更多") }
+    if (cursor != null) OutlinedButton(more, enabled = !loading) { Text("加载更多") }
 }
 
 @Composable
@@ -166,8 +174,43 @@ internal fun TaskDetailScreen(
             }
         }
     }
+    TaskDetailContent(id, task, parameters, issue, retryError, creating, mock, back,
+        openReport, openImport, recoverCalibration, retry = { retry = true }, refresh = { request++ })
+
+    val body = parameters
+    if (retry && body != null) AlertDialog(
+        onDismissRequest = { retry = false },
+        title = { Text("重新分析") },
+        text = { Text("将使用原素材和标定参数创建一次新的分析。") },
+        confirmButton = {
+            Button({
+                retry = false
+                creating = true
+                retryError = null
+                scope.launch {
+                    try {
+                        replaceTask(coordinator.submit(body, restartFrom = id).id)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        retryError = failureText(error)
+                    } finally {
+                        creating = false
+                    }
+                }
+            }) { Text("确认重新分析") }
+        },
+        dismissButton = { TextButton({ retry = false }) { Text("取消") } },
+    )
+}
+
+@Composable
+internal fun TaskDetailContent(
+    id: String, state: AnalysisTask?, parameters: AnalysisRequest?, issue: String?, retryError: String?,
+    creating: Boolean, mock: Boolean, back: () -> Unit, openReport: () -> Unit, openImport: () -> Unit,
+    recoverCalibration: () -> Unit, retry: () -> Unit, refresh: () -> Unit,
+) {
     FlowPage("任务详情", mock, back) {
-        val state = task
         Text(state?.fileName?.takeIf(String::isNotBlank) ?: id, style = MaterialTheme.typography.headlineSmall)
         if (state == null && issue == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (state != null) {
@@ -199,40 +242,14 @@ internal fun TaskDetailScreen(
                 OutlinedButton(openImport) { Text("更换录像") }
             }
             if (state.status == "failed") {
-                if (parameters != null) OutlinedButton({ retry = true }, enabled = !creating) { Text("重新分析") }
+                if (parameters != null) OutlinedButton(retry, enabled = !creating) { Text("重新分析") }
                 else OutlinedButton(openImport) { Text("新建分析") }
             }
         }
         issue?.let { MessageCard(it) }
         retryError?.let { MessageCard(it) }
-        OutlinedButton({ request++ }, enabled = !creating) { Text("刷新任务") }
+        OutlinedButton(refresh, enabled = !creating) { Text("刷新任务") }
     }
-
-    val body = parameters
-    if (retry && body != null) AlertDialog(
-        onDismissRequest = { retry = false },
-        title = { Text("重新分析") },
-        text = { Text("将使用原素材和标定参数创建一次新的分析。") },
-        confirmButton = {
-            Button({
-                retry = false
-                creating = true
-                retryError = null
-                scope.launch {
-                    try {
-                        replaceTask(coordinator.submit(body, restartFrom = id).id)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        retryError = failureText(error)
-                    } finally {
-                        creating = false
-                    }
-                }
-            }) { Text("确认重新分析") }
-        },
-        dismissButton = { TextButton({ retry = false }) { Text("取消") } },
-    )
 }
 
 internal fun shouldPollAfterFailure(error: Exception): Boolean = when (error) {

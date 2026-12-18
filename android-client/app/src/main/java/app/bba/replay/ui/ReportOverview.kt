@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
@@ -25,7 +26,7 @@ internal val FarColor = Color(0xFF79DBDA)
 internal fun sideColor(side: String?) = if (side == "far") FarColor else Lime
 
 @Composable
-internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: OkHttpClient) {
+internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: OkHttpClient, initialItem: Int = 0) {
     var detail by remember { mutableStateOf<String?>(null) }
     val sides = report.availableSides()
     val activePlayers = remember(report) { report.players.filter { it.side in sides } }
@@ -34,7 +35,7 @@ internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: 
     val visibleCharts = remember(report) { report.visibleCharts() }
     var chart by remember { mutableStateOf<ReportChart?>(null) }
 
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+    LazyColumn(state = rememberLazyListState(initialFirstVisibleItemIndex = initialItem), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
         item("summary") {
             Card {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -101,8 +102,11 @@ internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: 
         }
         item("charts") {
             SectionTitle("运动图表")
-            if (visibleCharts.isEmpty()) Text("当前分析范围暂无运动图表。", color = Muted)
-            else {
+            if (report.hasUnassignedCharts()) {
+                Text("服务端图表缺少明确的近端/远端归属，暂不可按选手端别展示。", color = Muted)
+            }
+            if (visibleCharts.isEmpty() && !report.hasUnassignedCharts()) Text("当前分析范围暂无运动图表。", color = Muted)
+            if (visibleCharts.isNotEmpty()) {
                 Text("按球场方向解读近端与远端。点击图表可放大和缩放。", color = Muted)
                 visibleCharts.forEach { item ->
                     OutlinedButton({ chart = item }, Modifier.fillMaxWidth()) { Text(chartTitle(item.name)) }

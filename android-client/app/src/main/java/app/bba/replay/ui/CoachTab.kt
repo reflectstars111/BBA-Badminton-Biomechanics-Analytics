@@ -11,7 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.bba.replay.data.*
-import app.bba.replay.player.ReplaySession
+import app.bba.replay.player.ReplayControls
 import app.bba.replay.player.resolveEvidence
 import kotlinx.coroutines.launch
 
@@ -22,8 +22,9 @@ private val quickQuestions = listOf(
 
 @Composable
 internal fun CoachTab(
-    report: ReplayReport, state: ReportState, session: ReplaySession,
+    report: ReplayReport, state: ReportState, session: ReplayControls,
     ask: (String, String) -> Unit, retry: (CoachTurn) -> Unit, switch: () -> Unit, refresh: () -> Unit,
+    initialItem: Int = 0,
 ) {
     val sides = report.availableSides()
     var side by rememberSaveable(report.revision) { mutableStateOf(sides.firstOrNull().orEmpty()) }
@@ -31,9 +32,10 @@ internal fun CoachTab(
     var question by rememberSaveable { mutableStateOf("") }
     var more by rememberSaveable { mutableStateOf(false) }
     var openClip by rememberSaveable { mutableStateOf<String?>(null) }
-    val list = rememberLazyListState()
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = initialItem)
     val scope = rememberCoroutineScope()
-    val ready = !report.localDemo && !state.loading && state.turns.none(CoachTurn::waiting) && selected != null
+    val singleSummary = report.usesSingleSideSummary()
+    val ready = !report.localDemo && !singleSummary && !state.loading && state.turns.none(CoachTurn::waiting) && selected != null
     val opposition = report.hasOppositionData()
     val questions = when {
         report.canReviewOpposition() -> quickQuestions
@@ -41,13 +43,13 @@ internal fun CoachTab(
         else -> listOf("这一端有哪些可用数据？", "这一端可以如何改进？")
     }
     LaunchedEffect(state.turns.lastOrNull()?.id) {
-        if (state.turns.isNotEmpty()) list.animateScrollToItem(state.turns.size)
+        if (!singleSummary && state.turns.isNotEmpty()) list.animateScrollToItem(state.turns.size)
     }
     val suggestions = report.visibleFindings().filter { it.side == selected || it.side == null }
 
     LazyColumn(state = list, contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item("ask") {
-            SectionTitle("本场 AI 教练")
+            SectionTitle(if (singleSummary) "本场数据摘要" else "本场 AI 教练")
             if (selected == null) {
                 Text("本场缺少可供教练复盘的场地端。", color = Muted)
             } else {
@@ -67,6 +69,16 @@ internal fun CoachTab(
                 }
                 if (report.localDemo) {
                     Text("演示数据 · 以下是固定样例解释与练习。可点选片段和拍次回看。", color = Lime)
+                } else if (singleSummary) {
+                    Text("当前报告为单端观测，服务端暂未提供有效的单端教练问答。以下摘要直接来自已提供的报告字段。", color = Muted)
+                    val summary = report.singleSideSummary(selected)
+                    if (summary.isEmpty()) Text("当前端暂无可汇总的运动或击球指标。", color = Muted)
+                    else OutlinedCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            summary.forEach { Text(it) }
+                        }
+                    }
+                    if (suggestions.isEmpty()) Text("暂无可关联的训练建议，请在回合复盘中查看已有拍次。", color = Muted)
                 } else {
                     Text("问题发送给当前比赛的教练服务。记录保留在本次报告会话。", color = Muted,
                         style = MaterialTheme.typography.bodySmall)
@@ -84,7 +96,7 @@ internal fun CoachTab(
                 }
             }
         }
-        items(state.turns, key = CoachTurn::id) { turn ->
+        items(if (singleSummary) emptyList() else state.turns, key = CoachTurn::id) { turn ->
             Card {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("${sideLabel(turn.side)} · 你的问题", color = Lime, style = MaterialTheme.typography.labelMedium)
@@ -160,7 +172,7 @@ internal fun CoachTab(
                 }
             }
         }
-        if (state.turns.isNotEmpty()) item("ask-top") {
+        if (!singleSummary && state.turns.isNotEmpty()) item("ask-top") {
             TextButton({ scope.launch { list.animateScrollToItem(0) } }) { Text("继续提问") }
         }
     }

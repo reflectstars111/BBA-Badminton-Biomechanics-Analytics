@@ -76,12 +76,23 @@ interface ReportRepository {
     suspend fun ask(report: ReplayReport, side: String, query: String): CoachAnswer
 }
 
+enum class RunMode(val label: String) {
+    OFFLINE_DEMO("独立离线演示"),
+    HTTP_MOCK("HTTP Mock 本机模拟"),
+    TEST("Test 测试环境"),
+    RELEASE("Release 正式环境");
+
+    val isReal: Boolean get() = this == TEST || this == RELEASE
+}
+
 data class AppEnvironment(
-    val repository: ReportRepository?,
+    val mode: RunMode,
+    val repository: ReportRepository,
     val exampleId: String? = null,
     val mockEndpoint: String? = null,
     val workflow: WorkflowRepository? = null,
     val localReportExamples: Map<String, String> = emptyMap(),
 ) {
-    val isMock: Boolean get() = exampleId != null
+    val isMock: Boolean get() = mode == RunMode.HTTP_MOCK
+    val offline: Boolean get() = mode == RunMode.OFFLINE_DEMO
 }

@@ -5,20 +5,19 @@ import kotlin.math.roundToLong
 internal const val DUAL_EXAMPLE = "demo_report_dual"
 internal const val NEAR_EXAMPLE = "demo_report_near"
 
-internal class LocalReportExamples(
-    private val remote: ReportRepository,
-) : ReportRepository {
-    override val mediaClient get() = remote.mediaClient
+internal class LocalReportExamples : ReportRepository {
+    override val mediaClient = okhttp3.OkHttpClient.Builder().addInterceptor {
+        throw java.io.IOException("Offline demo has no network access")
+    }.build()
 
     override suspend fun report(id: String): ReplayReport = when (id) {
         DUAL_EXAMPLE -> sampleReport(single = false)
         NEAR_EXAMPLE -> sampleReport(single = true)
-        else -> remote.report(id)
+        else -> throw ProtocolFailure()
     }
 
     override suspend fun ask(report: ReplayReport, side: String, query: String): CoachAnswer {
-        require(!report.localDemo) { "Local examples have fixed explanations only" }
-        return remote.ask(report, side, query)
+        throw ProtocolFailure()
     }
 }
 

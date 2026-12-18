@@ -96,84 +96,20 @@ internal fun CourtScreen(
     }
 
     val current = preview
-    val image = bitmap
-    val issue = courtIssue(points)
-    val ready = !retrying && !submitting && current != null && image != null
-    FlowPage("球场标定", mock, back) {
-        Text("${upload?.name ?: recovery?.name ?: uploadId}  ·  ${options.input.label} / ${options.view.label}")
-        if (recovery != null) {
-            MessageCard(recovery.reason ?: "原任务未通过球场标定，请重新确认四角。")
-            OutlinedButton(reselect, enabled = !submitting) { Text("更换录像") }
-        }
-        if (retrying) LinearProgressIndicator(Modifier.fillMaxWidth())
-        loadingError?.let {
-            MessageCard(it, "重试此帧") { load(frame) }
-            if (!mock && frame != null) OutlinedButton({ load(null) }) { Text("使用服务器推荐帧") }
-        }
-        if (current != null && image != null) {
-            Text("代表帧 ${current.frame}", style = MaterialTheme.typography.titleLarge)
-            if (recovery != null && current.id != recovery.request.previewId) {
-                Text("已获取新代表帧，请在当前画面重新核对四角。", color = Muted)
-            }
-            current.captureCheck?.let { Text(it, color = Muted) }
-            current.warnings.forEach { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (mock) Text("模拟服务使用固定代表帧，换帧与拍摄质量检查由真实服务提供。", color = Muted)
-            if (!mock) {
-                val frameCount = upload?.frameCount?.takeIf { it > 0 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        inputFrame, { inputFrame = it.filter(Char::isDigit).take(9) },
-                        Modifier.weight(1f), label = { Text(frameCount?.let { "帧号 0–${it - 1}" } ?: "帧号（从 0 开始）") }, singleLine = true,
-                        enabled = !submitting, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    )
-                    val selected = inputFrame.toIntOrNull()?.takeIf { it >= 0 && (frameCount == null || it < frameCount) }
-                    OutlinedButton({ selected?.let(::load) },
-                        enabled = !submitting && selected != null && selected != current.frame) { Text("使用此帧") }
-                }
-            }
-            key(current.id, request, submitting) {
-                val courtImage = remember(image) { image.asImageBitmap() }
-                CourtEditor(courtImage, current.width, current.height, points, reset) {
-                    if (!submitting) {
-                        points = it
-                        confirmed = false
-                        submitError = null
-                    }
-                }
-            }
-            Text("轻点添加角点。拖动角点微调，双指缩放，拖动画布空白处平移。", color = Muted)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({ reset++ }, enabled = !submitting) { Text("重置视图") }
-                OutlinedButton({
-                    points = courtPoints(current.reference)
-                    confirmed = false
-                    submitError = null
-                }, enabled = current.reference != null && !submitting) { Text("恢复推荐") }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({
-                    points = emptyList()
-                    confirmed = false
-                    submitError = null
-                }, enabled = !submitting) { Text("清空重画") }
-                if (!mock && frame != null) OutlinedButton({ load(null) }, enabled = !submitting) { Text("推荐帧") }
-            }
-            points.forEachIndexed { index, point ->
-                TextButton({ editing = index }, enabled = !submitting) {
-                    Text("${CORNER_LABELS[index]}  ${decimal(point.x)}, ${decimal(point.y)}  编辑")
-                }
-            }
-            issue?.let { Text(it, color = Muted) }
-            submitError?.let { MessageCard(it) }
-            if (submitting) LinearProgressIndicator(Modifier.fillMaxWidth())
-            Button({ confirmed = true }, Modifier.fillMaxWidth(), enabled = ready && issue == null && !confirmed) {
-                Text(if (confirmed) "四角已确认" else "确认四角")
-            }
-            OutlinedButton({ dialog = true }, Modifier.fillMaxWidth(), enabled = ready && confirmed && issue == null) {
-                Text("提交分析")
-            }
-        }
-    }
+    val ready = !retrying && !submitting && current != null && bitmap != null
+    CourtForm(
+        upload?.name ?: recovery?.name ?: uploadId, options, upload?.frameCount, recovery, mock,
+        frame, inputFrame, current, bitmap, points, request, reset, confirmed, retrying, submitting,
+        loadingError, submitError, back, reselect, ::load,
+        onFrameInput = { inputFrame = it },
+        onPoints = {
+            points = it
+            confirmed = false
+            submitError = null
+        },
+        resetView = { reset++ }, editPoint = { editing = it },
+        confirm = { confirmed = true }, submit = { dialog = true },
+    )
 
     val editAt = editing
     if (editAt != null && editAt in points.indices) {
@@ -216,6 +152,86 @@ internal fun CourtScreen(
             },
             dismissButton = { TextButton({ dialog = false }) { Text("返回检查") } },
         )
+    }
+}
+
+@Composable
+internal fun CourtForm(
+    name: String, options: CaptureOptions, uploadFrameCount: Int?, recovery: CalibrationRecovery?, mock: Boolean,
+    frame: Int?, inputFrame: String, current: CourtPreview?, image: Bitmap?, points: List<Point>,
+    request: Int, reset: Int, confirmed: Boolean, retrying: Boolean, submitting: Boolean,
+    loadingError: String?, submitError: String?, back: () -> Unit, reselect: () -> Unit, load: (Int?) -> Unit,
+    onFrameInput: (String) -> Unit, onPoints: (List<Point>) -> Unit, resetView: () -> Unit,
+    editPoint: (Int) -> Unit, confirm: () -> Unit, submit: () -> Unit,
+) {
+    val issue = courtIssue(points)
+    val ready = !retrying && !submitting && current != null && image != null
+    FlowPage("球场标定", mock, back) {
+        Text("$name  ·  ${options.input.label} / ${options.view.label}")
+        if (recovery != null) {
+            MessageCard(recovery.reason ?: "原任务未通过球场标定，请重新确认四角。")
+            OutlinedButton(reselect, enabled = !submitting) { Text("更换录像") }
+        }
+        if (retrying) LinearProgressIndicator(Modifier.fillMaxWidth())
+        loadingError?.let {
+            MessageCard(it, "重试此帧") { load(frame) }
+            if (!mock && frame != null) OutlinedButton({ load(null) }) { Text("使用服务器推荐帧") }
+        }
+        if (current != null && image != null) {
+            Text("代表帧 ${current.frame}", style = MaterialTheme.typography.titleLarge)
+            if (recovery != null && current.id != recovery.request.previewId) {
+                Text("已获取新代表帧，请在当前画面重新核对四角。", color = Muted)
+            }
+            current.captureCheck?.let { Text(it, color = Muted) }
+            current.warnings.forEach { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (mock) Text("模拟服务使用固定代表帧，换帧与拍摄质量检查由真实服务提供。", color = Muted)
+            if (!mock) {
+                val frameCount = uploadFrameCount?.takeIf { it > 0 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        inputFrame, { onFrameInput(it.filter(Char::isDigit).take(9)) },
+                        Modifier.weight(1f), label = { Text(frameCount?.let { "帧号 0–${it - 1}" } ?: "帧号（从 0 开始）") }, singleLine = true,
+                        enabled = !submitting, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    )
+                    val selected = inputFrame.toIntOrNull()?.takeIf { it >= 0 && (frameCount == null || it < frameCount) }
+                    OutlinedButton({ selected?.let(load) },
+                        enabled = !submitting && selected != null && selected != current.frame) { Text("使用此帧") }
+                }
+            }
+            key(current.id, request, submitting) {
+                val courtImage = remember(image) { image.asImageBitmap() }
+                CourtEditor(courtImage, current.width, current.height, points, reset) {
+                    if (!submitting) onPoints(it)
+                }
+            }
+            Text("轻点添加角点。拖动角点微调，双指缩放，拖动画布空白处平移。", color = Muted)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(resetView, enabled = !submitting) { Text("重置视图") }
+                OutlinedButton({
+                    onPoints(courtPoints(current.reference))
+                }, enabled = current.reference != null && !submitting) { Text("恢复推荐") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({
+                    onPoints(emptyList())
+                }, enabled = !submitting) { Text("清空重画") }
+                if (!mock && frame != null) OutlinedButton({ load(null) }, enabled = !submitting) { Text("推荐帧") }
+            }
+            points.forEachIndexed { index, point ->
+                TextButton({ editPoint(index) }, enabled = !submitting) {
+                    Text("${CORNER_LABELS[index]}  ${decimal(point.x)}, ${decimal(point.y)}  编辑")
+                }
+            }
+            issue?.let { Text(it, color = Muted) }
+            submitError?.let { MessageCard(it) }
+            if (submitting) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Button(confirm, Modifier.fillMaxWidth(), enabled = ready && issue == null && !confirmed) {
+                Text(if (confirmed) "四角已确认" else "确认四角")
+            }
+            OutlinedButton(submit, Modifier.fillMaxWidth(), enabled = ready && confirmed && issue == null) {
+                Text("提交分析")
+            }
+        }
     }
 }
 

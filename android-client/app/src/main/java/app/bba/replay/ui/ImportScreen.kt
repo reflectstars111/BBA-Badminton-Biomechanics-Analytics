@@ -31,7 +31,7 @@ internal class AnalysisDraft {
 
 internal const val DEFAULT_UPLOAD_CAP = 2L * 1024 * 1024 * 1024
 private const val LARGE_UPLOAD = 50L * 1024 * 1024
-private data class Transfer(val sent: Long, val total: Long)
+internal data class Transfer(val sent: Long, val total: Long)
 
 @Composable
 internal fun ImportScreen(
@@ -115,11 +115,49 @@ internal fun ImportScreen(
         }
     }
 
+    ImportForm(draft, mock, host, health, selecting, uploading, transfer, error, playing,
+        back = back, pick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+        togglePreview = { playing = !playing },
+        cancelUpload = {
+            uploadJob?.cancel()
+            error = if (mock) "已取消。" else "已停止等待，已发送到服务器的数据可能仍在处理中。"
+        },
+        continueUpload = {
+            when {
+                mock || draft.upload != null -> begin()
+                local == null -> Unit
+                !supportedVideo(local.name) -> error = "请选择 MP4、MOV、MKV 或 AVI 视频。"
+                (local.bytes ?: 0L) > cap -> error = "视频超过服务上传大小限制。"
+                else -> confirm = true
+            }
+        })
+
+    if (confirm) {
+        val metered = context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+        val large = local?.bytes?.let { it >= LARGE_UPLOAD } ?: true
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text(if (metered && large) "当前网络可能产生较多流量" else "确认上传录像") },
+            text = { Text("将所选录像传输至 $host 并等待服务器转码。") },
+            confirmButton = { Button({ confirm = false; begin() }) { Text("开始上传") } },
+            dismissButton = { TextButton({ confirm = false }) { Text("取消") } },
+        )
+    }
+}
+
+@Composable
+internal fun ImportForm(
+    draft: AnalysisDraft, mock: Boolean, host: String?, health: Health?,
+    selecting: Boolean, uploading: Boolean, transfer: Transfer?, error: String?, playing: Boolean,
+    back: () -> Unit, pick: () -> Unit, togglePreview: () -> Unit, cancelUpload: () -> Unit, continueUpload: () -> Unit,
+) {
+    val local = draft.local
+    val cap = health?.maxBytes ?: DEFAULT_UPLOAD_CAP
     FlowPage("新建分析", mock, back) {
         Text("选择比赛录像", style = MaterialTheme.typography.headlineSmall)
         if (mock) MessageCard("相册视频可在本机预览。模拟分析始终使用仓库的 demo.mp4，所选录像不会发送给模拟服务。")
         Button(
-            { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+            pick,
             enabled = !uploading && !selecting,
         ) { Text(if (local == null) "从相册选择视频" else "重新选择视频") }
         if (selecting) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -137,7 +175,7 @@ internal fun ImportScreen(
                         contentScale = ContentScale.Fit)
                 }
             }
-            OutlinedButton({ playing = !playing }, enabled = !uploading) {
+            OutlinedButton(togglePreview, enabled = !uploading) {
                 Text(if (playing) "关闭本机预览" else "预览所选视频")
             }
             if (local.durationMs == null) Text("手机未能读出视频信息，服务器仍可尝试转码支持的格式。", color = Muted)
@@ -176,21 +214,10 @@ internal fun ImportScreen(
             } else {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            OutlinedButton({
-                uploadJob?.cancel()
-                error = if (mock) "已取消。" else "已停止等待，已发送到服务器的数据可能仍在处理中。"
-            }) { Text("取消上传") }
+            OutlinedButton(cancelUpload) { Text("取消上传") }
         } else {
             Button(
-                {
-                    when {
-                        mock || draft.upload != null -> begin()
-                        local == null -> Unit
-                        !supportedVideo(local.name) -> error = "请选择 MP4、MOV、MKV 或 AVI 视频。"
-                        (local.bytes ?: 0L) > cap -> error = "视频超过服务上传大小限制。"
-                        else -> confirm = true
-                    }
-                },
+                continueUpload,
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !selecting && (mock || local != null || draft.upload != null),
             ) { Text(when {
@@ -200,18 +227,6 @@ internal fun ImportScreen(
                 else -> "上传并准备标定"
             }) }
         }
-    }
-
-    if (confirm) {
-        val metered = context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
-        val large = local?.bytes?.let { it >= LARGE_UPLOAD } ?: true
-        AlertDialog(
-            onDismissRequest = { confirm = false },
-            title = { Text(if (metered && large) "当前网络可能产生较多流量" else "确认上传录像") },
-            text = { Text("将所选录像传输至 $host 并等待服务器转码。") },
-            confirmButton = { Button({ confirm = false; begin() }) { Text("开始上传") } },
-            dismissButton = { TextButton({ confirm = false }) { Text("取消") } },
-        )
     }
 }
 

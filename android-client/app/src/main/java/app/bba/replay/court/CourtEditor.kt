@@ -111,7 +111,9 @@ internal fun CourtEditor(
             },
     ) {
         drawRect(Color(0xFF091612))
-        val view = transform ?: return@Canvas
+        val view = transform ?: if (this.size.width >= 1f && this.size.height >= 1f) {
+            CourtTransform.fit(width, height, this.size.width.roundToInt(), this.size.height.roundToInt())
+        } else return@Canvas
         fun paint(current: CourtTransform) {
             drawImage(
                 image, dstOffset = IntOffset(current.origin.x.roundToInt(), current.origin.y.roundToInt()),

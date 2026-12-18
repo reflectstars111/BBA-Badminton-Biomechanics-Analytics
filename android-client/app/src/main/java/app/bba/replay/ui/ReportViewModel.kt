@@ -78,7 +78,7 @@ internal class ReportViewModel(private val id: String, private val repository: R
     private fun send(turn: CoachTurn, retry: Boolean) {
         val current = mutable.value
         val report = current.report ?: return
-        if (report.localDemo || current.loading || current.turns.any(CoachTurn::waiting) || turn.side !in report.availableSides()) return
+        if (report.localDemo || report.usesSingleSideSummary() || current.loading || current.turns.any(CoachTurn::waiting) || turn.side !in report.availableSides()) return
         mutable.update { state ->
             state.copy(turns = if (retry) state.turns.map { if (it.id == turn.id) turn else it } else state.turns + turn)
         }

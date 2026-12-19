@@ -50,6 +50,9 @@ internal data class ReplayBookmark(
 
 internal val replaySpeeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f)
 
+internal fun boundedPlaybackPosition(current: Long, duration: Long): Long =
+    current.coerceIn(0L, if (duration >= 0) duration else Long.MAX_VALUE)
+
 internal interface ReplayControls {
     val track: VideoTrack
     val sourceDuration: Long?
@@ -116,8 +119,8 @@ internal class ReplaySession(
     }
 
     fun sync() {
-        position = player.currentPosition.coerceAtLeast(0)
         duration = player.duration
+        position = boundedPlaybackPosition(player.currentPosition, duration)
         if (track == VideoTrack.SOURCE && duration > 0) sourceDuration = duration
         buffering = player.playbackState == Player.STATE_BUFFERING
         isPlaying = player.isPlaying
@@ -155,7 +158,8 @@ internal class ReplaySession(
             selectTrackIndependently(target)
             return
         }
-        val mapped = mapping.mapTime(track == VideoTrack.SOURCE, player.currentPosition.coerceAtLeast(0))
+        val mapped = mapping.mapTime(track == VideoTrack.SOURCE,
+            boundedPlaybackPosition(player.currentPosition, player.duration))
         val time = if (target == VideoTrack.SOURCE) mapped.sourceMs else mapped.analysisMs
         if (!mapped.mapped || time == null) return
         saveCurrentTrack()
@@ -198,7 +202,7 @@ internal class ReplaySession(
     }
 
     private fun saveCurrentTrack() {
-        val current = player.currentPosition.coerceAtLeast(0)
+        val current = boundedPlaybackPosition(player.currentPosition, player.duration)
         if (track == VideoTrack.SOURCE) sourceBookmark = current else analysisBookmark = current
     }
 

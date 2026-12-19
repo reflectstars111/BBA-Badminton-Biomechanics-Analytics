@@ -1,6 +1,6 @@
 # BBA Android
 
-版本 0.6.0。使用 Kotlin、Compose 和 Media3，最低 Android 8.0（API 26）。支持报告阅读模式、单双端复盘、教练引擎及降级提示、观测完整性、结构化图表归属和已验证的原片/成片时间联动。已通过 Kotlin/JVM 的真实短片上传、标定、同键提交、状态轮询和报告读取联调。Debug 包名为 `app.bba.replay.debug`，可覆盖安装上一批同签名 Debug 包。
+版本 0.6.3。使用 Kotlin、Compose 和 Media3，最低 Android 8.0（API 26）。支持报告阅读模式、单双端复盘、教练引擎及降级提示、观测完整性、结构化图表归属和已验证的原片/成片时间联动。已通过 Kotlin/JVM 的真实短片上传、标定、同键提交、状态轮询和报告读取联调。本版修正已知视频时长下播放器末尾时间可能超出总时长的问题。Debug 包名为 `app.bba.replay.debug`，可覆盖安装上一批同签名 Debug 包。
 
 ## 打开和构建
 

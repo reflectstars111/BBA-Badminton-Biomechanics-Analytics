@@ -81,6 +81,8 @@ Remove-Item Env:BBA_INTEGRATION_CREDENTIALS, Env:BBA_INTEGRATION_ARCHIVE
 ` .\gradlew.bat :app:testDebugUnitTest --tests '*NewReportFieldsIntegrationTest' `。
 该用例仅登录 A，读取一次原有报告，在时间片段已验证时抽查两个方向的 seek，发送一次近端训练问题并退出。普通单元测试无需联网。
 
+0.6.0 新增需单独授权的短片上传联调入口 `NewTaskIntegrationTest`。在已有两个私密路径变量之外设置 `BBA_UPLOAD_RUN_DIR` 为仓库外的本次私有恢复目录，使用 Gradle Wrapper 执行 `:app:testDebugUnitTest --tests '*NewTaskIntegrationTest'`。入口使用 ZIP 根目录的获准短片、B 账号、生产上传流和 SubmissionCoordinator。代表帧及叠线图生成后等待人工查看；确认推荐四角时在本次私有目录写入 `calibration-confirmation.txt`，内容为 `recommended`，或写入经确认的八个归一化坐标（逗号分隔）。恢复时继续使用同一目录和已保存的请求，使用一次相同幂等键核对，不重复上传。会话退出后私有目录保留恢复数据，须由授权人员保管。
+
 新版报告在回合复盘中显示服务端观测完整性、原因及覆盖率；回合专属图表位于对应回合。教练回答按服务器 engine 显示规则检索或模型辅助，并保留降级原因。原片与成片存在 verified 时间片段时，轨道切换使用当前报告的本地片段表，空档提示保留当前位置，可手动独立切换；旧报告继续按各轨保存的独立位置播放。证据定位始终使用原片。
 
 进入“我的”切换测试环境并登录。选取一段已授权的单打 MP4、MOV、MKV 或 AVI，确认素材类型、机位和上传说明。上传进度走实际文件字节，100% 后等待服务器转码。检查代表帧和拍摄质量、必要时换帧，用画布或数值修正四角，确认后提交。可关闭 App，再以原账号登录，从首页恢复尚未确认的提交或直接打开已保存任务。后台停止详情轮询，返回后查询实际进度。

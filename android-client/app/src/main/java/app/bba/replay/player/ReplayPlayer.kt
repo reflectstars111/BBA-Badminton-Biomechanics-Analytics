@@ -2,6 +2,7 @@ package app.bba.replay.player
 
 import android.content.Context
 import android.graphics.Color
+import android.os.SystemClock
 import android.view.LayoutInflater
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
@@ -21,15 +22,19 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.DefaultDataSource
 import app.bba.replay.BuildConfig
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import app.bba.replay.R
@@ -46,9 +51,12 @@ internal data class ReplayBookmark(
     val sourceMs: Long = 0,
     val analysisMs: Long = 0,
     val speed: Float = 1f,
+    val muted: Boolean = false,
 )
 
 internal val replaySpeeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f)
+internal const val PLAYBACK_UI_INTERVAL_MS = 125L
+internal const val EVIDENCE_STOP_INTERVAL_MS = 20L
 
 internal fun boundedPlaybackPosition(current: Long, duration: Long): Long =
     current.coerceIn(0L, if (duration >= 0) duration else Long.MAX_VALUE)
@@ -64,6 +72,11 @@ internal interface ReplayControls {
     val hasPlaybackIntent: Boolean
     val failed: Boolean
     val speed: Float
+    val audio: PlaybackAudio get() = PlaybackAudio.UNKNOWN
+    val muted: Boolean get() = false
+    fun currentSourcePosition(): Long = sourcePosition
+    fun toggleMute() = Unit
+    fun diagnosticsSnapshot(): PlaybackDiagnosticsSnapshot? = null
     fun selectTrack(target: VideoTrack)
     fun selectTrackIndependently(target: VideoTrack) = selectTrack(target)
     fun seekSource(target: Long)
@@ -90,6 +103,10 @@ internal class ReplaySession(
     private var analysisBookmark = restored.analysisMs
     override val sourcePosition: Long get() = if (track == VideoTrack.SOURCE) position
         else timeline().mapTime(false, position).sourceMs ?: sourceBookmark
+    override fun currentSourcePosition(): Long {
+        val current = boundedPlaybackPosition(player.currentPosition, player.duration)
+        return if (track == VideoTrack.SOURCE) current else timeline().mapTime(false, current).sourceMs ?: sourceBookmark
+    }
     override val hasAnalysis: Boolean get() = analysisUrl != null
     override var position by mutableLongStateOf(0L)
         private set
@@ -107,15 +124,59 @@ internal class ReplaySession(
         private set
     override var speed by mutableFloatStateOf(restored.speed)
         private set
-    private var stopAt: Long? = null
+    override var audio by mutableStateOf(PlaybackAudio.UNKNOWN)
+        private set
+    override var muted by mutableStateOf(restored.muted)
+        private set
+    var stopAt by mutableStateOf<Long?>(null)
+        private set
+    private var lastExactSeek: Long? = null
+    private val diagnostics = if (BuildConfig.DEBUG) PlaybackDiagnostics(SystemClock::elapsedRealtime) else null
+
+    private val analytics = diagnostics?.let { stats ->
+        object : AnalyticsListener {
+            override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+                stats.dropped(droppedFrames)
+            }
+            override fun onVideoInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format,
+                decoderReuseEvaluation: DecoderReuseEvaluation?) {
+                stats.videoFormat(format.sampleMimeType, format.width, format.height)
+            }
+        }
+    }
 
     val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) { sync() }
-        override fun onRenderedFirstFrame() { videoRendered = true }
+        override fun onRenderedFirstFrame() {
+            videoRendered = true
+            diagnostics?.firstFrame()
+        }
+        override fun onPlaybackStateChanged(playbackState: Int) { diagnostics?.state(playbackState) }
+        override fun onTracksChanged(tracks: Tracks) {
+            audio = playbackAudio(tracks)
+            if (diagnostics != null) {
+                val format = tracks.groups.firstNotNullOfOrNull { group ->
+                    if (group.type == C.TRACK_TYPE_VIDEO) (0 until group.length).firstOrNull(group::isTrackSelected)
+                        ?.let(group::getTrackFormat) else null
+                }
+                format?.let { diagnostics.videoFormat(it.sampleMimeType, it.width, it.height) }
+            }
+        }
         override fun onPlayerError(error: PlaybackException) {
             stopAt = null
             failed = true
+            diagnostics?.interrupted()
         }
+    }
+
+    fun attachDiagnostics() { analytics?.let(player::addAnalyticsListener) }
+    fun detachDiagnostics() { analytics?.let(player::removeAnalyticsListener) }
+    override fun diagnosticsSnapshot() = diagnostics?.snapshot(audio)
+
+    override fun toggleMute() {
+        if (audio != PlaybackAudio.AVAILABLE) return
+        muted = !muted
+        player.volume = if (muted) 0f else 1f
     }
 
     fun sync() {
@@ -127,11 +188,12 @@ internal class ReplaySession(
         hasPlaybackIntent = player.playWhenReady && player.playbackState != Player.STATE_ENDED
     }
 
-    fun tick() {
-        sync()
+    fun checkEvidenceStop() {
         val end = stopAt ?: return
-        if (duration > 0 && end >= duration) pause()
-        else if (position >= end || player.playbackState == Player.STATE_ENDED) seekPaused(end)
+        val total = player.duration
+        if (total > 0 && end >= total) pause()
+        else if (boundedPlaybackPosition(player.currentPosition, total) >= end ||
+            player.playbackState == Player.STATE_ENDED) seekPaused(end)
     }
 
     override fun pause() {
@@ -141,14 +203,20 @@ internal class ReplaySession(
     }
 
     override fun seekPaused(target: Long) {
+        val bounded = boundedPlaybackPosition(target, player.duration)
         pause()
-        player.seekTo(target)
+        if (lastExactSeek != bounded || player.currentPosition != bounded) {
+            lastExactSeek = bounded
+            diagnostics?.seekRequested()
+            player.seekTo(bounded)
+        }
         sync()
     }
 
     fun prepareInitial() {
         selectMedia(track, if (track == VideoTrack.SOURCE) sourceBookmark else analysisBookmark)
         player.setPlaybackSpeed(speed)
+        player.volume = if (muted) 0f else 1f
     }
 
     override fun selectTrack(target: VideoTrack) {
@@ -188,6 +256,7 @@ internal class ReplaySession(
         }
         seekSource(window.preRollMs)
         stopAt = window.endMs
+        lastExactSeek = null
         player.play()
         sync()
     }
@@ -198,7 +267,7 @@ internal class ReplaySession(
 
     fun bookmark(): ReplayBookmark {
         saveCurrentTrack()
-        return ReplayBookmark(track, sourceBookmark, analysisBookmark, speed)
+        return ReplayBookmark(track, sourceBookmark, analysisBookmark, speed, muted)
     }
 
     private fun saveCurrentTrack() {
@@ -212,18 +281,26 @@ internal class ReplaySession(
         track = target
         position = start
         duration = C.TIME_UNSET
+        audio = PlaybackAudio.UNKNOWN
+        lastExactSeek = null
         videoRendered = false
         failed = false
         buffering = true
+        diagnostics?.beginTrack()
         player.setMediaItem(MediaItem.fromUri(url), start)
         player.prepare()
+        diagnostics?.state(player.playbackState)
     }
 
     override fun togglePlayback() {
         if (hasPlaybackIntent) {
             pause()
         } else {
-            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+            if (player.playbackState == Player.STATE_ENDED) {
+                diagnostics?.seekRequested()
+                player.seekTo(0)
+            }
+            lastExactSeek = null
             player.play()
             sync()
         }
@@ -237,7 +314,9 @@ internal class ReplaySession(
     fun retry() {
         failed = false
         pause()
+        diagnostics?.beginTrack()
         player.prepare()
+        diagnostics?.state(player.playbackState)
     }
 }
 
@@ -275,18 +354,27 @@ internal fun rememberReplaySession(
     DisposableEffect(session) {
         val player = session.player
         player.addListener(session.listener)
+        session.attachDiagnostics()
         session.prepareInitial()
         onDispose {
             save(session.bookmark())
             player.removeListener(session.listener)
+            session.detachDiagnostics()
             player.release()
         }
     }
 
     LaunchedEffect(session) {
         while (true) {
-            session.tick()
-            delay(if (session.isPlaying) 20 else 150)
+            session.sync()
+            delay(if (session.isPlaying) PLAYBACK_UI_INTERVAL_MS else 250L)
+        }
+    }
+    val stopAt = session.stopAt
+    LaunchedEffect(session, stopAt) {
+        if (stopAt != null) while (session.stopAt == stopAt) {
+            session.checkEvidenceStop()
+            delay(EVIDENCE_STOP_INTERVAL_MS)
         }
     }
     return session
@@ -298,6 +386,7 @@ private fun createPlayer(context: Context, client: OkHttpClient, localDemo: Bool
     val source = if (localDemo) DefaultDataSource.Factory(context, network) else network
     return ExoPlayer.Builder(context)
         .setMediaSourceFactory(DefaultMediaSourceFactory(source))
+        .setAudioAttributes(movieAudioAttributes(), true)
         .build()
         .apply { setSeekParameters(SeekParameters.EXACT) }
 }
@@ -309,6 +398,7 @@ internal fun ReplayVideoSurface(session: ReplaySession) {
         factory = { context ->
             (LayoutInflater.from(context).inflate(R.layout.replay_surface, null) as PlayerView).apply {
                 useController = false
+                setEnableComposeSurfaceSyncWorkaround(true)
                 setShutterBackgroundColor(Color.BLACK)
                 player = session.player
             }
@@ -316,7 +406,7 @@ internal fun ReplayVideoSurface(session: ReplaySession) {
         modifier = Modifier.fillMaxSize().testTag(if (session.videoRendered) "video-rendered" else "video"),
         onReset = null,
         onRelease = { it.player = null },
-        update = { it.player = session.player },
+        update = { if (it.player !== session.player) it.player = session.player },
     )
     when {
         session.failed -> Button(session::retry) { Text("视频无法播放，重试") }
@@ -336,7 +426,6 @@ internal fun ReplayPlayer(
     onFullscreen: () -> Unit,
 ) {
     var showSpeeds by remember { mutableStateOf(false) }
-    var drag by remember(session) { mutableStateOf<Float?>(null) }
     val duration = session.duration
     Column(Modifier.fillMaxWidth().then(if (fitAvailableHeight) Modifier.fillMaxHeight() else Modifier)
         .background(ComposeColor(0xFF101A16))) {
@@ -347,37 +436,7 @@ internal fun ReplayPlayer(
         ) {
             surface()
         }
-        if (duration > 0 || onCollapse != null) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (duration > 0) {
-                    Slider(
-                        value = drag ?: session.position.toFloat().coerceIn(0f, duration.toFloat()),
-                        valueRange = 0f..duration.toFloat(),
-                        onValueChange = {
-                            if (drag == null) session.pause()
-                            drag = it
-                        },
-                        onValueChangeFinished = {
-                            drag?.let { session.seekPaused(it.toLong()) }
-                            drag = null
-                        },
-                        modifier = Modifier.weight(1f).padding(horizontal = 6.dp).testTag("video-slider"),
-                        enabled = !session.failed,
-                    )
-                } else Spacer(Modifier.weight(1f))
-                if (onCollapse != null) TextButton(onCollapse, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Text("收起视频")
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(clockText(drag?.toLong() ?: session.position),
-                modifier = Modifier.testTag("video-position"),
-                style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
-            Text(if (duration > 0) "/ ${clockText(duration)}" else "/ —",
-                style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
-        }
+        ReplayProgress(session, duration, onCollapse)
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             TextButton(session::togglePlayback, enabled = !session.failed && duration > 0) {
@@ -405,6 +464,58 @@ internal fun ReplayPlayer(
                 Text(if (fullscreen) "退出全屏" else "全屏")
             }
         }
+    }
+}
+
+@Composable
+private fun ReplayProgress(session: ReplayControls, duration: Long, onCollapse: (() -> Unit)?) {
+    var drag by remember(session, session.track) { mutableStateOf<Float?>(null) }
+    if (duration > 0 || onCollapse != null) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (duration > 0) {
+                Slider(
+                    value = drag ?: session.position.toFloat().coerceIn(0f, duration.toFloat()),
+                    valueRange = 0f..duration.toFloat(),
+                    onValueChange = {
+                        if (drag == null) session.pause()
+                        drag = it
+                    },
+                    onValueChangeFinished = {
+                        drag?.let { session.seekPaused(it.toLong()) }
+                        drag = null
+                    },
+                    modifier = Modifier.weight(1f).padding(horizontal = 6.dp).testTag("video-slider"),
+                    enabled = !session.failed,
+                )
+            } else Spacer(Modifier.weight(1f))
+            if (onCollapse != null) TextButton(onCollapse, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text("收起视频")
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(clockText(drag?.toLong() ?: session.position),
+            modifier = Modifier.testTag("video-position"),
+            style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+        Text(if (duration > 0) "/ ${clockText(duration)}" else "/ —",
+            style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+        Spacer(Modifier.weight(1f))
+        PlaybackAudioControl(session.audio, session.muted, session::toggleMute)
+    }
+}
+
+@Composable
+internal fun PlaybackAudioControl(audio: PlaybackAudio, muted: Boolean, toggle: () -> Unit) {
+    when (audio) {
+        PlaybackAudio.AVAILABLE -> TextButton(toggle, contentPadding = PaddingValues(horizontal = 4.dp)) {
+            Text(if (muted) "恢复声音" else "静音", style = MaterialTheme.typography.labelMedium)
+        }
+        PlaybackAudio.ABSENT -> Text("当前视频无音轨", style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        PlaybackAudio.UNAVAILABLE -> Text("音轨暂不可用", style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        PlaybackAudio.UNKNOWN -> Unit
     }
 }
 

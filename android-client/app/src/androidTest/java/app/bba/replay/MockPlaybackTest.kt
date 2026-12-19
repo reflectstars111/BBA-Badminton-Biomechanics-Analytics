@@ -21,11 +21,13 @@ class MockPlaybackTest {
         compose.onNodeWithText("展开视频").assertIsDisplayed()
         compose.onNodeWithText("AI 教练").performClick()
         compose.onNodeWithText("吊球后为什么转为被动？").performClick()
-        compose.waitUntilExactlyOneExists(hasText("回看第 1 组"), 15_000)
-        compose.onNodeWithText("回看第 1 组").performScrollTo().performClick()
+        val firstTurn = hasAnyAncestor(hasTestTag("coach-turn-1"))
+        val firstGroup = hasText("回放第1组三拍") and firstTurn
+        compose.waitUntilExactlyOneExists(firstGroup, 15_000)
+        compose.onNode(firstGroup).performScrollTo().performClick()
         assertPausedAt("0:04.400")
         listOf("0:03.000", "0:03.600", "0:04.400").forEachIndexed { index, timestamp ->
-            compose.onNodeWithTag("shot-${index + 1}").performScrollTo().performClick()
+            compose.onNode(hasTestTag("shot-${index + 1}") and firstTurn).performScrollTo().performClick()
             assertPausedAt(timestamp)
         }
         compose.onNodeWithText("全屏").performClick()
@@ -37,7 +39,7 @@ class MockPlaybackTest {
         compose.onNodeWithText("这场比赛怎么练？").performScrollTo().performClick()
         val latestTurn = hasAnyAncestor(hasTestTag("coach-turn-2"))
         compose.waitUntilExactlyOneExists(hasText("暂无可回看的证据。") and latestTurn, 15_000)
-        compose.onNode(hasText("回看第 1 组") and latestTurn).assertDoesNotExist()
+        compose.onNode(hasText("回放第1组三拍") and latestTurn).assertDoesNotExist()
     }
 
     @OptIn(ExperimentalTestApi::class)

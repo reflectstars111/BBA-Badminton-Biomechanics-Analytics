@@ -4,10 +4,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -16,9 +17,10 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -113,11 +115,26 @@ internal fun ReportChartDialog(chart: ReportChart, client: OkHttpClient, close: 
         }
     }
 
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-            ChartViewer(chart, bitmap, error, retry = { attempt++ }, close = close, modifier = Modifier.widthIn(max = 480.dp))
+    Dialog(onDismissRequest = close, properties = DialogProperties(
+        usePlatformDefaultWidth = false, dismissOnBackPress = true,
+    )) {
+        Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
+            ChartViewer(chart, bitmap, error, retry = { attempt++ }, close = close,
+                modifier = Modifier.widthIn(max = 960.dp))
         }
     }
+}
+
+internal data class ChartFit(val width: Float, val height: Float) {
+    fun panLimit(viewportWidth: Float, viewportHeight: Float, zoom: Float) = Offset(
+        ((width * zoom - viewportWidth) / 2f).coerceAtLeast(0f),
+        ((height * zoom - viewportHeight) / 2f).coerceAtLeast(0f),
+    )
+}
+
+internal fun fitChart(imageWidth: Int, imageHeight: Int, viewportWidth: Float, viewportHeight: Float): ChartFit {
+    val scale = minOf(viewportWidth / imageWidth, viewportHeight / imageHeight)
+    return ChartFit(imageWidth * scale, imageHeight * scale)
 }
 
 @Composable
@@ -127,44 +144,76 @@ internal fun ChartViewer(
 ) {
     var zoom by remember(chart, bitmap) { mutableFloatStateOf(1f) }
     var offset by remember(chart, bitmap) { mutableStateOf(Offset.Zero) }
-    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(chartTitle(chart), style = MaterialTheme.typography.titleLarge)
-            Text(chartAttribution(chart), color = Muted, style = MaterialTheme.typography.labelMedium)
-            if (chartTitle(chart) == "运动图表") Text(chart.name, color = Muted, style = MaterialTheme.typography.labelSmall)
+    fun changeZoom(value: Float) {
+        zoom = value.coerceIn(1f, 5f)
+        if (zoom == 1f) offset = Offset.Zero
+    }
+    Surface(modifier.fillMaxWidth().fillMaxHeight(), shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(chartTitle(chart), style = MaterialTheme.typography.titleLarge,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(chartAttribution(chart), color = Muted, style = MaterialTheme.typography.labelMedium,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                TextButton(close, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("关闭")
+                }
+            }
             if (chart.demoAsset == "report-demo/heatmap.png") Text("方位图例 · 上方远端 / 下方近端",
                 color = Muted, style = MaterialTheme.typography.bodySmall)
-            if (chart.demoAsset != null) Text("演示数据 · 内置图表", color = Lime, style = MaterialTheme.typography.labelMedium)
-            Box(Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 360.dp).clipToBounds()
+            else if (chartTitle(chart) == "运动图表") Text(chart.name, color = Muted,
+                style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (chart.demoAsset != null) Text("演示数据 · 内置图表", color = Lime, style = MaterialTheme.typography.labelSmall)
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).clipToBounds()
                 .background(MaterialTheme.colorScheme.surfaceContainerLowest), contentAlignment = Alignment.Center) {
                 when {
-                    bitmap != null -> Image(remember(bitmap) { bitmap.asImageBitmap() }, chartTitle(chart),
-                        Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 360.dp)
-                            .aspectRatio(bitmap.width.toFloat() / bitmap.height).pointerInput(bitmap) {
-                            detectTransformGestures { _, pan, factor, _ ->
-                                zoom = (zoom * factor).coerceIn(1f, 5f)
-                                val limitX = size.width * (zoom - 1f) / 2f
-                                val limitY = size.height * (zoom - 1f) / 2f
-                                offset = Offset((offset.x + pan.x).coerceIn(-limitX, limitX),
-                                    (offset.y + pan.y).coerceIn(-limitY, limitY))
-                            }
-                        }.graphicsLayer {
-                            scaleX = zoom
-                            scaleY = zoom
-                            translationX = offset.x
-                            translationY = offset.y
-                        }, contentScale = ContentScale.Fit)
+                    bitmap != null -> {
+                        val density = LocalDensity.current
+                        val viewportWidth = with(density) { maxWidth.toPx() }
+                        val viewportHeight = with(density) { maxHeight.toPx() }
+                        val fit = fitChart(bitmap.width, bitmap.height, viewportWidth, viewportHeight)
+                        fun clamp(value: Offset, scale: Float): Offset {
+                            val limit = fit.panLimit(viewportWidth, viewportHeight, scale)
+                            return Offset(value.x.coerceIn(-limit.x, limit.x), value.y.coerceIn(-limit.y, limit.y))
+                        }
+                        LaunchedEffect(viewportWidth, viewportHeight, zoom) { offset = clamp(offset, zoom) }
+                        val transform = rememberTransformableState { factor, pan, _ ->
+                            val next = (zoom * factor).coerceIn(1f, 5f)
+                            offset = clamp(offset + pan, next)
+                            zoom = next
+                        }
+                        Box(Modifier.fillMaxSize().transformable(transform, canPan = { zoom > 1f }),
+                            contentAlignment = Alignment.Center) {
+                            Image(remember(bitmap) { bitmap.asImageBitmap() }, chartTitle(chart),
+                                Modifier.size(with(density) { fit.width.toDp() }, with(density) { fit.height.toDp() })
+                                    .graphicsLayer {
+                                        scaleX = zoom
+                                        scaleY = zoom
+                                        translationX = offset.x
+                                        translationY = offset.y
+                                    }, contentScale = ContentScale.Fit)
+                        }
+                    }
                     error != null -> Text(error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
                     else -> CircularProgressIndicator()
                 }
             }
-            if (bitmap != null) Text("双指缩放 · 拖动查看图中细节", color = Muted, style = MaterialTheme.typography.bodySmall)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
                 when {
                     error != null -> TextButton(retry) { Text("重试") }
-                    bitmap != null -> TextButton({ zoom = 1f; offset = Offset.Zero }) { Text("重置缩放") }
+                    bitmap != null -> {
+                        TextButton({ changeZoom(zoom - .5f) }, enabled = zoom > 1f) { Text("缩小") }
+                        Text("${(zoom * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
+                        TextButton({ changeZoom(zoom + .5f) }, enabled = zoom < 5f) { Text("放大") }
+                        TextButton({ changeZoom(1f) }, enabled = zoom != 1f) { Text("重置") }
+                    }
                 }
-                Button(close) { Text("关闭") }
             }
         }
     }

@@ -30,7 +30,8 @@ internal val FarColor = Color(0xFF79DBDA)
 internal fun sideColor(side: String?) = if (side == "far") FarColor else Lime
 
 @Composable
-internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: OkHttpClient, initialItem: Int = 0) {
+internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: OkHttpClient,
+    initialItem: Int = 0, onChartOpen: () -> Unit = {}) {
     var detail by remember { mutableStateOf<String?>(null) }
     var expandedSummary by rememberSaveable { mutableStateOf(false) }
     val sides = report.availableSides()
@@ -131,7 +132,7 @@ internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: 
             if (hasRallyCharts) Text("回合专属图表可在回合复盘中查看。", color = Muted)
             if (visibleCharts.isEmpty() && !hasRallyCharts && !report.hasUnassignedCharts())
                 Text("当前分析范围暂无运动图表。", color = Muted)
-            visibleCharts.forEach { item -> ReportChartEntry(item) { chart = item } }
+            visibleCharts.forEach { item -> ReportChartEntry(item) { onChartOpen(); chart = item } }
         }
     }
     detail?.let { value ->

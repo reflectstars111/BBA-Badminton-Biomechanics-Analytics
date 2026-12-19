@@ -217,7 +217,7 @@ internal fun CoachTab(
                                     EvidenceCard(window, index, session, openClip == key, {
                                         openClip = if (openClip == key) null else key
                                     }, tactical = report.copy(evidence = listOf(clip)).turnEvidence().isNotEmpty(),
-                                        playLabel = "查看建议片段 ${index + 1}", showPressure = opposition)
+                                        showPressure = opposition)
                                 } else Text("片段暂无法定位到原片。", color = Muted)
                             }
                             if (card.drill.isNotBlank()) {

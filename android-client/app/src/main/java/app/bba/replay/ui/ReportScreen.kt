@@ -5,9 +5,12 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.bba.replay.BuildConfig
 import app.bba.replay.data.*
 import app.bba.replay.player.*
 import okhttp3.OkHttpClient
@@ -40,10 +44,11 @@ internal fun ReportScreen(
     var analysisMs by rememberSaveable(id) { mutableLongStateOf(0) }
     var analysisSelected by rememberSaveable(id) { mutableStateOf(false) }
     var speed by rememberSaveable(id) { mutableFloatStateOf(1f) }
+    var muted by rememberSaveable(id) { mutableStateOf(false) }
     val report = state.report
     val session = if (report != null) rememberReplaySession(
         report.sourceUrl, report.analysisVideoUrl, repository.mediaClient,
-        ReplayBookmark(if (analysisSelected) VideoTrack.ANALYSIS else VideoTrack.SOURCE, sourceMs, analysisMs, speed),
+        ReplayBookmark(if (analysisSelected) VideoTrack.ANALYSIS else VideoTrack.SOURCE, sourceMs, analysisMs, speed, muted),
         localDemo = report.localDemo,
         timeline = report.videoTimeline,
     ) {
@@ -51,6 +56,7 @@ internal fun ReportScreen(
         analysisMs = it.analysisMs
         analysisSelected = it.track == VideoTrack.ANALYSIS
         speed = it.speed
+        muted = it.muted
     } else null
 
     BackHandler(fullscreen) { fullscreen = false }
@@ -147,6 +153,8 @@ internal fun ReportPage(
                     }
                 }
             }
+            val latestSurface by rememberUpdatedState(videoSurface)
+            val sharedSurface = remember(playback) { movableContentOf { latestSurface() } }
             LaunchedEffect(keyboardVisible, playback) {
                 if (keyboardVisible && playback.hasPlaybackIntent) playback.pause()
             }
@@ -197,9 +205,15 @@ internal fun ReportPage(
                     }
                     Box(if (bounded) Modifier.weight(1f) else Modifier.clip(RoundedCornerShape(12.dp))) {
                         ReplayPlayer(session, full,
-                            previous?.takeIf(session::canSeekSource)?.let { at -> { session.seekSource(at) } },
-                            next?.takeIf(session::canSeekSource)?.let { at -> { session.seekSource(at) } },
-                            surface = videoSurface, fitAvailableHeight = bounded,
+                            previous?.takeIf(session::canSeekSource)?.let {
+                                { val now = session.currentSourcePosition()
+                                    timeline.lastOrNull { it.ms < now }?.ms?.let(session::seekSource); Unit }
+                            },
+                            next?.takeIf(session::canSeekSource)?.let {
+                                { val now = session.currentSourcePosition()
+                                    timeline.firstOrNull { it.ms > now }?.ms?.let(session::seekSource); Unit }
+                            },
+                            surface = sharedSurface, fitAvailableHeight = bounded,
                             onCollapse = if (full || landscape) null else {
                                 { playback.pause(); collapsed = true }
                             },
@@ -217,7 +231,12 @@ internal fun ReportPage(
                             enabled = session.canSeekSource(replay.endMs),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         ) {
-                            Text("回看 · ${card.title}" + (card.sampleSize?.let { "（样本 $it）" }.orEmpty()),
+                            if (replay.shots.size > 1) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(4.dp))
+                            }
+                            Text((if (replay.shots.size == 1) "定位单拍" else "回放${if (replay.shots.size == 3) "三" else replay.shots.size}拍") +
+                                " · ${card.title}" + (card.sampleSize?.let { "（样本 $it）" }.orEmpty()),
                                 Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelLarge)
                         }
@@ -236,7 +255,7 @@ internal fun ReportPage(
                     Box(Modifier.weight(1f)) {
                         savedTabs.SaveableStateProvider("${report.id}/${report.revision}/${report.scope}/$tab") {
                             when (tab) {
-                                0 -> ReportOverview(report, session.sourceDuration, mediaClient, initialBodyItem)
+                                0 -> ReportOverview(report, session.sourceDuration, mediaClient, initialBodyItem, session::pause)
                                 1 -> RallyReview(report, rallies, session, mediaClient, initialRallyPanel, initialBodyItem)
                                 2 -> CoachTab(report, state, session, ask, retry, switch, refresh, initialBodyItem,
                                     initialCoachClip, initialCoachOffsetPx)
@@ -272,15 +291,49 @@ internal fun ReportPage(
             onDismissRequest = { info = false },
             title = { Text("报告信息") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(mode.label, color = Lime)
-                    Text("报告 ID  ${report.id}")
                     Text("版本 ${report.revision} · ${scopeLabel(report.scope)}")
                     report.demoNotice?.let { Text(it, color = Muted) }
+                    if (BuildConfig.DEBUG && playback != null && playback.diagnosticsSnapshot() != null) {
+                        HorizontalDivider()
+                        PlaybackDiagnosticsPanel(playback::diagnosticsSnapshot)
+                    }
                 }
             },
             confirmButton = { TextButton({ info = false }) { Text("关闭") } },
         )
+    }
+}
+
+@Composable
+internal fun PlaybackDiagnosticsPanel(snapshot: () -> PlaybackDiagnosticsSnapshot?, initiallyExpanded: Boolean = false) {
+    var expanded by remember { mutableStateOf(initiallyExpanded) }
+    var value by remember { mutableStateOf(if (initiallyExpanded) snapshot() else null) }
+    TextButton({
+        expanded = !expanded
+        if (expanded) value = snapshot()
+    }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+        Text(if (expanded) "收起播放诊断" else "播放诊断（Debug）")
+    }
+    if (expanded) {
+        value?.let { stats ->
+            Text("当前轨道首次出画 · ${stats.firstFrameMs?.let { "$it ms" } ?: "未测得"}")
+            Text("会话累计缓冲 · ${stats.bufferCount} 次 / ${stats.bufferMs} ms")
+            Text("会话视频掉帧 · ${stats.droppedFrames}")
+            Text("视频编码 · ${stats.codec ?: "未识别"}")
+            Text("分辨率 · ${if (stats.width != null && stats.height != null) "${stats.width} × ${stats.height}" else "未识别"}")
+            Text("音轨 · ${when (stats.audio) {
+                PlaybackAudio.UNKNOWN -> "待识别"
+                PlaybackAudio.ABSENT -> "无音轨"
+                PlaybackAudio.AVAILABLE -> "已选择音轨"
+                PlaybackAudio.UNAVAILABLE -> "音轨暂不可用"
+            }}")
+            Text("最近定位就绪等待 · ${if (stats.seekPending) "尚未确认就绪" else stats.lastSeekReadyMs?.let { "$it ms" } ?: "未测得"}")
+            Text("首次出画从准备媒体开始计时。定位就绪取缓冲恢复或首帧事件。", color = Muted,
+                style = MaterialTheme.typography.bodySmall)
+        } ?: Text("暂未取得播放诊断。", color = Muted)
+        TextButton({ value = snapshot() }) { Text("刷新诊断") }
     }
 }
 

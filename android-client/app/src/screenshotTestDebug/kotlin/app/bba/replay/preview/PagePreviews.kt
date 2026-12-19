@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -219,7 +220,10 @@ fun Page19AnsweredThreeShots() = PreviewReport(tab = 2, online = true, answered 
 @PreviewTest
 @PhonePreview
 @Composable
-fun Page20Heatmap() = PreviewFrame {
+fun Page20Heatmap() = HeatmapPreview()
+
+@Composable
+private fun HeatmapPreview() = PreviewFrame {
     val context = LocalContext.current
     val chart = remember { sampleReport(false).charts.first { it.demoAsset?.endsWith("heatmap.png") == true } }
     val image = remember(chart) {
@@ -244,6 +248,28 @@ fun Page22LandscapeReview() = PreviewReport(tab = 1, initialItem = 1)
 @PhonePreview
 @Composable
 fun Page23RallyQuality() = PreviewReport(tab = 1, initialItem = 1, collapsed = true, metadata = true)
+
+@PreviewTest
+@Preview(widthDp = 852, heightDp = 393, uiMode = Configuration.UI_MODE_NIGHT_YES, showBackground = true)
+@Composable
+fun Page24LandscapeHeatmap() = HeatmapPreview()
+
+@PreviewTest
+@PhonePreview
+@Composable
+fun Page25PlaybackDiagnostics() = PreviewFrame {
+    Surface(Modifier.fillMaxWidth().padding(16.dp), shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("报告信息", style = MaterialTheme.typography.titleLarge)
+            Text("静态预览 · 未播放 · 无实测性能数据", color = Muted)
+            PlaybackDiagnosticsPanel(snapshot = {
+                PlaybackDiagnosticsSnapshot(null, 0, 0, 0, null, null, null, PlaybackAudio.UNKNOWN, null, false)
+            }, initiallyExpanded = true)
+            TextButton({}) { Text("关闭") }
+        }
+    }
+}
 
 @Composable
 private fun PreviewReport(
@@ -318,6 +344,7 @@ private class StaticPlayback(override val hasAnalysis: Boolean = false) : Replay
     override val hasPlaybackIntent = false
     override val failed = false
     override val speed = 1f
+    override val audio = if (hasAnalysis) PlaybackAudio.UNKNOWN else PlaybackAudio.ABSENT
     override fun selectTrack(target: VideoTrack) = Unit
     override fun seekSource(target: Long) = Unit
     override fun playSourceWindow(window: ReplayWindow) = Unit

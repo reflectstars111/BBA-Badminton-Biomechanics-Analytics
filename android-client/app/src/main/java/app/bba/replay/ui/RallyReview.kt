@@ -8,6 +8,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -79,6 +81,7 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
                         playing == null -> "回合间隔"
                         else -> "原片位置在第 ${rallies.indexOf(playing) + 1} 回合"
                     }, color = Muted)
+                    Text("点击单拍定位并暂停。", color = Muted, style = MaterialTheme.typography.bodySmall)
                     SideFilters(report.availableSides(), selectedSide, { sideFilter = it }, "全部拍次")
                     if (rallies.isEmpty()) Text("暂无可复盘回合。", color = Muted)
                 }
@@ -110,7 +113,7 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
                                 color = Muted, style = MaterialTheme.typography.bodySmall)
                             RallyObservations(rally.quality)
                             rallyCharts[rally.id].orEmpty().forEach { item ->
-                                ReportChartEntry(item) { chart = item }
+                                ReportChartEntry(item) { session.pause(); chart = item }
                             }
                             if (opened == rally.id) {
                                 val events = timelines[rally.id].orEmpty()
@@ -340,7 +343,6 @@ private fun <T> ChoiceMenu(label: String, current: String, entries: List<Pair<T,
 internal fun EvidenceCard(
     window: ReplayWindow, index: Int, session: ReplayControls, expanded: Boolean, onExpand: () -> Unit,
     tactical: Boolean = false,
-    playLabel: String = "回看第 ${index + 1} 组",
     showPressure: Boolean = tactical,
 ) {
     val available = session.canSeekSource(window.endMs)
@@ -355,15 +357,31 @@ internal fun EvidenceCard(
             Button({
                 if (!expanded) onExpand()
                 session.playSourceWindow(window)
-            }, enabled = available) { Text(playLabel) }
-            TextButton(onExpand) { Text(if (expanded) "收起拍次" else if (tactical) "展开三拍" else "${window.shots.size} 拍 · 展开") }
+            }, enabled = available, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                if (window.shots.size > 1) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(evidencePlaybackLabel(index, window.shots.size))
+            }
+            TextButton(onExpand, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                Text(if (expanded) "收起逐拍详情" else "展开逐拍详情")
+            }
         }
+        if (expanded) Text(if (window.shots.size > 1) "点击单拍定位并暂停，整组回放连续查看。"
+            else "点击单拍定位并暂停。", color = Muted, style = MaterialTheme.typography.bodySmall)
         if (expanded) window.shots.forEachIndexed { number, (shot, time) ->
             val label = if (tactical) listOf("起手", "对手回应", "第三拍")[number]
                 else "第 ${number + 1} 拍"
             ShotRow(label, shot, time, number == active, available, "shot-${number + 1}", showPressure) { session.seekSource(time) }
         }
     }
+}
+
+internal fun evidencePlaybackLabel(index: Int, count: Int): String = when (count) {
+    1 -> "定位第${index + 1}组单拍"
+    3 -> "回放第${index + 1}组三拍"
+    else -> "回放第${index + 1}组 · ${count}拍"
 }
 
 @Composable
@@ -383,7 +401,10 @@ private fun ShotRow(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("$title · ${shot.stroke ?: "球种待核"}", Modifier.weight(1f),
                     style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text(clockText(at), style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(clockText(at), style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+                    if (enabled) Text("定位", color = Lime, style = MaterialTheme.typography.labelSmall)
+                }
             }
             Text("${sideLabel(shot.side)} · ${sourceLabel(shot.source)}" + if (active) " · 当前" else "",
                 color = if (active) Lime else Muted, style = MaterialTheme.typography.bodySmall)

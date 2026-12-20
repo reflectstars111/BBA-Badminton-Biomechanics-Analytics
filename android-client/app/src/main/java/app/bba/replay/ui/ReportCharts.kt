@@ -81,7 +81,7 @@ internal fun ReportChartEntry(chart: ReportChart, open: () -> Unit) {
                 Text(chartAttribution(chart), color = Muted, style = MaterialTheme.typography.labelSmall)
                 if (title == "运动图表") Text(chart.name, color = Muted, style = MaterialTheme.typography.labelSmall)
             }
-            Text("放大查看", color = Lime, style = MaterialTheme.typography.labelMedium)
+            Text("放大查看", color = CourtGreen, style = MaterialTheme.typography.labelMedium)
         }
     }
 }
@@ -168,9 +168,9 @@ internal fun ChartViewer(
                 color = Muted, style = MaterialTheme.typography.bodySmall)
             else if (chartTitle(chart) == "运动图表") Text(chart.name, color = Muted,
                 style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (chart.demoAsset != null) Text("演示数据 · 内置图表", color = Lime, style = MaterialTheme.typography.labelSmall)
+            if (chart.demoAsset != null) Text("演示数据 · 内置图表", color = CourtGreen, style = MaterialTheme.typography.labelSmall)
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).clipToBounds()
-                .background(MaterialTheme.colorScheme.surfaceContainerLowest), contentAlignment = Alignment.Center) {
+                .background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) {
                 when {
                     bitmap != null -> {
                         val density = LocalDensity.current

@@ -26,8 +26,11 @@ import app.bba.replay.data.*
 import app.bba.replay.player.clockText
 import okhttp3.OkHttpClient
 
-internal val FarColor = Color(0xFF79DBDA)
-internal fun sideColor(side: String?) = if (side == "far") FarColor else Lime
+internal fun sideColor(side: String?) = when (side) {
+    "near" -> CourtGreen
+    "far" -> FarColor
+    else -> Muted
+}
 
 @Composable
 internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: OkHttpClient,
@@ -47,7 +50,7 @@ internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 SectionTitle("比赛概览")
                 Spacer(Modifier.weight(1f))
-                Text(scopeLabel(report.scope), color = Lime, style = MaterialTheme.typography.labelMedium)
+                Text(scopeLabel(report.scope), color = CourtGreen, style = MaterialTheme.typography.labelMedium)
             }
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SummaryMetric("有效回合", stats.count.toString(), Modifier.weight(1f).fillMaxHeight())
@@ -231,7 +234,7 @@ private fun StrokeChart(report: ReplayReport, onDetail: (String) -> Unit) {
             val portion = if (denominator > 0) count.toDouble() / denominator else null
             val amount = if (percentages) portion?.let(::percentage) ?: "无可用占比" else "$count 次"
             StatBar(label, amount, if (percentages) portion else count.toDouble() / max,
-                if (index == 0) Lime else FarColor) {
+                if (index == 0) CourtGreen else ColorPressure) {
                 onDetail("$stroke · $label\n$count 次 / $denominator 次\n" +
                     (portion?.let(::percentage) ?: "无可用占比"))
             }
@@ -245,7 +248,7 @@ internal fun SectionTitle(text: String) =
 
 @Composable
 internal fun StatBar(label: String, value: String, fraction: Double?, color: Color, onClick: () -> Unit) {
-    val rail = MaterialTheme.colorScheme.surfaceContainerHigh
+    val rail = MaterialTheme.colorScheme.surfaceContainerHighest
     Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
         .padding(vertical = 5.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -156,7 +156,7 @@ internal fun ImportForm(
     FlowPage("新建分析", mock, back) {
         Text(if (uploading) "正在准备分析素材" else "选择比赛录像", style = MaterialTheme.typography.headlineSmall)
         if (mock) Text("模拟分析使用固定演示素材；所选录像仅在本机预览。", color = Muted)
-        if (!uploading) OutlinedButton(
+        if (!uploading) BbaOutlinedButton(
             pick, Modifier.fillMaxWidth(), enabled = !selecting,
         ) { Text(if (local == null) "从相册选择视频" else "重新选择视频") }
         if (selecting) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -221,13 +221,13 @@ internal fun ImportForm(
                         else -> "正在上传录像"
                     }, style = MaterialTheme.typography.titleMedium)
                     if (progress != null) {
-                        Text(percentage(progress), color = Lime, style = MaterialTheme.typography.headlineMedium)
+                        Text(percentage(progress), color = CourtGreen, style = MaterialTheme.typography.headlineMedium)
                         Text("${formatBytes(current.sent)} / ${formatBytes(current.total)}", color = Muted)
                     }
                     if (progress != null && progress < 1) {
                         LinearProgressIndicator({ progress.toFloat() }, Modifier.fillMaxWidth())
                     } else LinearProgressIndicator(Modifier.fillMaxWidth())
-                    OutlinedButton(cancelUpload, Modifier.fillMaxWidth()) { Text("取消上传") }
+                    BbaOutlinedButton(cancelUpload, Modifier.fillMaxWidth()) { Text("取消上传") }
                 }
             }
         } else {

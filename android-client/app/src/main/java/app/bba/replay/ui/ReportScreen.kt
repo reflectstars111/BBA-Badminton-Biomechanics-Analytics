@@ -117,7 +117,7 @@ internal fun ReportPage(
                         Text(report?.title ?: if (mode.isReal) "比赛报告" else "示例比赛报告",
                             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(modeText, style = MaterialTheme.typography.labelSmall, color = if (mode.isReal) Muted else Lime,
+                        Text(modeText, style = MaterialTheme.typography.labelSmall, color = if (mode.isReal) Muted else CourtGreen,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 },
@@ -244,7 +244,9 @@ internal fun ReportPage(
                     PrimaryTabRow(selectedTabIndex = tab) {
                         listOf("数据概览", "回合复盘", if (report.usesSingleSideSummary()) "数据摘要" else "AI 教练")
                             .forEachIndexed { index, title ->
-                                Tab(selected = tab == index, onClick = { selectTab(index) }, text = { Text(title) })
+                                Tab(selected = tab == index, onClick = { selectTab(index) }, text = { Text(title) },
+                                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                     }
                     if (state.error != null) {
@@ -292,7 +294,7 @@ internal fun ReportPage(
             title = { Text("报告信息") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(mode.label, color = Lime)
+                    Text(mode.label, color = CourtGreen)
                     Text("版本 ${report.revision} · ${scopeLabel(report.scope)}")
                     report.demoNotice?.let { Text(it, color = Muted) }
                     if (BuildConfig.DEBUG && playback != null && playback.diagnosticsSnapshot() != null) {
@@ -342,7 +344,7 @@ internal fun MessageCard(text: String, action: String? = null, onAction: () -> U
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (action != null) OutlinedButton(onAction) { Text(action) }
+            if (action != null) BbaOutlinedButton(onAction) { Text(action) }
         }
     }
 }

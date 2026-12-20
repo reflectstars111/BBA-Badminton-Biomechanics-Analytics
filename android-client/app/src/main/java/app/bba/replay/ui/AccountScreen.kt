@@ -106,7 +106,7 @@ internal fun LoginScreen(
             .verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("BBA 羽毛球复盘", color = Lime, style = MaterialTheme.typography.titleMedium)
+        Text("BBA 羽毛球复盘", color = CourtGreen, style = MaterialTheme.typography.titleMedium)
         Text("登录账号", style = MaterialTheme.typography.headlineMedium)
         Text(mode.label, color = Muted, style = MaterialTheme.typography.labelLarge)
         if (host != null) {

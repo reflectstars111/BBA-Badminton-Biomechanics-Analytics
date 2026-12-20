@@ -174,16 +174,16 @@ internal fun CourtForm(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("${options.input.label} / ${options.view.label}", Modifier.weight(1f), color = Muted,
                 style = MaterialTheme.typography.bodySmall)
-            current?.let { Text("代表帧 ${it.frame}", color = Lime, style = MaterialTheme.typography.labelLarge) }
+            current?.let { Text("代表帧 ${it.frame}", color = CourtGreen, style = MaterialTheme.typography.labelLarge) }
         }
         if (recovery != null) {
             MessageCard(recovery.reason ?: "原任务未通过球场标定，请重新确认四角。")
-            OutlinedButton(reselect, enabled = !submitting) { Text("更换录像") }
+            BbaOutlinedButton(reselect, enabled = !submitting) { Text("更换录像") }
         }
         if (retrying) LinearProgressIndicator(Modifier.fillMaxWidth())
         loadingError?.let {
             MessageCard(it, "重试此帧") { load(frame) }
-            if (!mock && frame != null) OutlinedButton({ load(null) }) { Text("使用服务器推荐帧") }
+            if (!mock && frame != null) BbaOutlinedButton({ load(null) }) { Text("使用服务器推荐帧") }
         }
         if (current != null && image != null) {
             if (recovery != null && current.id != recovery.request.previewId) {
@@ -201,7 +201,7 @@ internal fun CourtForm(
                         enabled = !submitting, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
                     val selected = inputFrame.toIntOrNull()?.takeIf { it >= 0 && (frameCount == null || it < frameCount) }
-                    OutlinedButton({ selected?.let(load) },
+                    BbaOutlinedButton({ selected?.let(load) },
                         enabled = !submitting && selected != null && selected != current.frame) { Text("使用此帧") }
                 }
             }
@@ -224,15 +224,15 @@ internal fun CourtForm(
             }
             if (!mock && frame != null) TextButton({ load(null) }, enabled = !submitting) { Text("使用推荐帧") }
             Text(if (confirmed) "四角已确认" else issue ?: "已标出 ${points.size}/4 个角点，请核对外边线。",
-                color = if (issue != null) MaterialTheme.colorScheme.error else Lime,
+                color = if (issue != null) MaterialTheme.colorScheme.error else CourtGreen,
                 style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (confirmed) {
-                    OutlinedButton(confirm, Modifier.weight(1f), enabled = false) { Text("四角已确认") }
+                    BbaOutlinedButton(confirm, Modifier.weight(1f), enabled = false) { Text("四角已确认") }
                     Button(submit, Modifier.weight(1f), enabled = ready && issue == null) { Text("提交分析") }
                 } else {
                     Button(confirm, Modifier.weight(1f), enabled = ready && issue == null) { Text("确认四角") }
-                    OutlinedButton(submit, Modifier.weight(1f), enabled = false) { Text("提交分析") }
+                    BbaOutlinedButton(submit, Modifier.weight(1f), enabled = false) { Text("提交分析") }
                 }
             }
             submitError?.let { MessageCard(it) }
@@ -300,7 +300,7 @@ internal fun RecoverCourtScreen(
         if (error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         else {
             MessageCard(requireNotNull(error), "重试") { error = null; attempt++ }
-            OutlinedButton(reselect) { Text("重新选择录像") }
+            BbaOutlinedButton(reselect) { Text("重新选择录像") }
         }
     }
 }

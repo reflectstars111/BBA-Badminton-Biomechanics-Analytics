@@ -40,6 +40,7 @@ import androidx.media3.ui.PlayerView
 import app.bba.replay.R
 import app.bba.replay.data.VideoTimeline
 import app.bba.replay.data.mapTime
+import app.bba.replay.ui.VideoHighlight
 import kotlinx.coroutines.delay
 import okhttp3.OkHttpClient
 import java.util.Locale
@@ -410,7 +411,7 @@ internal fun ReplayVideoSurface(session: ReplaySession) {
     )
     when {
         session.failed -> Button(session::retry) { Text("视频无法播放，重试") }
-        session.buffering || !session.videoRendered -> CircularProgressIndicator(Modifier.size(30.dp))
+        session.buffering || !session.videoRendered -> CircularProgressIndicator(Modifier.size(30.dp), color = VideoHighlight)
     }
 }
 
@@ -428,7 +429,7 @@ internal fun ReplayPlayer(
     var showSpeeds by remember { mutableStateOf(false) }
     val duration = session.duration
     Column(Modifier.fillMaxWidth().then(if (fitAvailableHeight) Modifier.fillMaxHeight() else Modifier)
-        .background(ComposeColor(0xFF101A16))) {
+        .background(MaterialTheme.colorScheme.surface)) {
         Box(
             if (fitAvailableHeight) Modifier.weight(1f).fillMaxWidth().background(ComposeColor.Black)
             else Modifier.fillMaxWidth().aspectRatio(16f / 9).background(ComposeColor.Black),

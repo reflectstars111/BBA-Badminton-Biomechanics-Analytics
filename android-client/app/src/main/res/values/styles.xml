@@ -1,8 +1,9 @@
 <resources>
     <string name="app_name">BBA 羽毛球复盘</string>
-    <style name="Theme.BBA" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#0D1613</item>
-        <item name="android:colorAccent">#DAFB84</item>
-        <item name="android:windowLightStatusBar">false</item>
+    <style name="Theme.BBA" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F4F8F6</item>
+        <item name="android:colorAccent">#006B51</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

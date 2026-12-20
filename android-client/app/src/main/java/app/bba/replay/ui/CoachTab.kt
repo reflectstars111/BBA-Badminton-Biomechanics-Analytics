@@ -78,7 +78,7 @@ internal fun CoachTab(
                         }
                     }
                 } else {
-                    Text("复盘${sideLabel(selected)}", color = Lime, style = MaterialTheme.typography.labelLarge)
+                    Text("复盘${sideLabel(selected)}", color = CourtGreen, style = MaterialTheme.typography.labelLarge)
                 }
                 if (singleSummary) {
                     Text("单端观测 · 摘要来自报告字段。当前服务未提供有效单端教练问答。", color = Muted,
@@ -88,7 +88,7 @@ internal fun CoachTab(
                     else Card(Modifier.fillMaxWidth().padding(top = 8.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (summary.any { it.endsWith(" · 可用") }) Text("已有可用运动观测", color = Lime,
+                            if (summary.any { it.endsWith(" · 可用") }) Text("已有可用运动观测", color = CourtGreen,
                                 style = MaterialTheme.typography.labelMedium)
                             summary.forEach { value -> Text(value.removeSuffix(" · 可用")) }
                         }
@@ -118,12 +118,12 @@ internal fun CoachTab(
                     Text("快捷提问", style = MaterialTheme.typography.labelMedium, color = Muted)
                     if (more) {
                         questions.forEach { query ->
-                            OutlinedButton({ ask(selected, query) }, Modifier.fillMaxWidth(), enabled = ready) { Text(query) }
+                            BbaOutlinedButton({ ask(selected, query) }, Modifier.fillMaxWidth(), enabled = ready) { Text(query) }
                         }
                     } else {
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             questions.take(2).forEach { query ->
-                                OutlinedButton({ ask(selected, query) }, enabled = ready,
+                                BbaOutlinedButton({ ask(selected, query) }, enabled = ready,
                                     contentPadding = PaddingValues(horizontal = 8.dp)) { Text(query) }
                             }
                         }
@@ -136,7 +136,7 @@ internal fun CoachTab(
             Card(Modifier.fillMaxWidth().testTag("coach-turn-${turn.id}"),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${sideLabel(turn.side)} · 你的问题", color = Lime, style = MaterialTheme.typography.labelMedium)
+                    Text("${sideLabel(turn.side)} · 你的问题", color = CourtGreen, style = MaterialTheme.typography.labelMedium)
                     Text(turn.question, fontWeight = FontWeight.SemiBold)
                     if (turn.waiting) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -145,7 +145,7 @@ internal fun CoachTab(
                     turn.error?.let { issue ->
                         Text(issue, color = MaterialTheme.colorScheme.error)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton({ retry(turn) }, enabled = ready && turn.side == selected) { Text("重试提问") }
+                            BbaOutlinedButton({ retry(turn) }, enabled = ready && turn.side == selected) { Text("重试提问") }
                             if (issue.contains("报告已更新")) TextButton(refresh) { Text("刷新报告") }
                         }
                     }
@@ -243,14 +243,15 @@ internal fun CoachTab(
 private fun OpponentReply(report: ReplayReport, clip: Evidence) {
     val reply = report.opponentReply(clip)
     Text(reply?.let { "对手回应 · ${it.stroke} · ${sourceLabel(it.source)}" } ?: "对手回应缺少可靠证据",
-        color = FarColor, style = MaterialTheme.typography.bodyMedium)
+        color = sideColor(reply?.side), style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable
 private fun PracticeBlock(label: String, detail: String, local: Boolean) {
-    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onSurface) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(label, style = MaterialTheme.typography.titleSmall, color = Lime)
+            Text(label, style = MaterialTheme.typography.titleSmall, color = CourtGreen)
             Text(if (local) detail.removePrefix("模拟练习 · ") else detail, style = MaterialTheme.typography.bodyMedium)
         }
     }

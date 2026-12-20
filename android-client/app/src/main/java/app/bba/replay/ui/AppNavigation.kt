@@ -153,13 +153,17 @@ internal fun MainTabScaffold(
         },
         bottomBar = {
             if (tabs) {
-                NavigationBar {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
                     listOf("matches" to "比赛", "profile" to "我的").forEach { (destination, label) ->
                         NavigationBarItem(
                             selected = route == destination,
                             label = { Text(label) },
                             icon = { Icon(if (destination == "matches") Icons.Default.Home else Icons.Default.Person, null) },
                             onClick = { onTab(destination) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                            ),
                         )
                     }
                 }
@@ -174,7 +178,7 @@ internal fun MainTabScaffold(
 internal fun MockLabel(modifier: Modifier = Modifier, label: String = "模拟数据") {
     Surface(modifier, RoundedCornerShape(50), color = MaterialTheme.colorScheme.primaryContainer) {
         Text(label, Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            style = MaterialTheme.typography.labelMedium, color = Lime)
+            style = MaterialTheme.typography.labelMedium, color = CourtGreen)
     }
 }
 
@@ -196,15 +200,15 @@ internal fun MatchesScreen(
         if (offline) {
             Text("内置演示数据 · 无需联网。上传、分析和在线问答请切换环境。", color = Muted)
         }
-        if (openExample != null || localExamples.isNotEmpty()) Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = CourtGreen)) {
+        if (openExample != null || localExamples.isNotEmpty()) Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = HomeMint, contentColor = MaterialTheme.colorScheme.onSurface)) {
             Canvas(Modifier.fillMaxWidth().height(142.dp).background(
-                Brush.horizontalGradient(listOf(Color(0xFF183F30), Color(0xFF102720)))
+                Brush.horizontalGradient(listOf(HomeMint, Color(0xFFEAF8F0)))
             )) {
                 val x = size.width * .17f
                 val y = size.height * .17f
                 val width = size.width * .66f
                 val height = size.height * .66f
-                val paint = Lime.copy(alpha = .48f)
+                val paint = CourtGreen.copy(alpha = .75f)
                 drawRect(paint, Offset(x, y), Size(width, height), style = Stroke(1.2.dp.toPx()))
                 listOf(.12f, .38f, .5f, .62f, .88f).forEach { fraction ->
                     val line = x + width * fraction
@@ -212,8 +216,8 @@ internal fun MatchesScreen(
                 }
                 drawLine(paint, Offset(x, y + height / 2), Offset(x + width * .38f, y + height / 2), 1.dp.toPx())
                 drawLine(paint, Offset(x + width * .62f, y + height / 2), Offset(x + width, y + height / 2), 1.dp.toPx())
-                drawCircle(Lime, 4.dp.toPx(), Offset(x + width * .25f, y + height * .72f))
-                drawCircle(Color.White, 4.dp.toPx(), Offset(x + width * .75f, y + height * .32f))
+                drawCircle(CourtGreen, 4.dp.toPx(), Offset(x + width * .25f, y + height * .72f))
+                drawCircle(FarColor, 4.dp.toPx(), Offset(x + width * .75f, y + height * .32f))
             }
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(if (offline) "从一拍开始复盘" else "单打示例报告", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -221,7 +225,7 @@ internal fun MatchesScreen(
                 if (openExample != null) Button(openExample, modifier = Modifier.fillMaxWidth()) { Text("查看示例报告") }
                 localExamples.forEachIndexed { index, (title, open) ->
                     if (offline && index == 0) Button(open, Modifier.fillMaxWidth()) { Text(title) }
-                    else OutlinedButton(open, Modifier.fillMaxWidth()) { Text(title) }
+                    else BbaOutlinedButton(open, Modifier.fillMaxWidth()) { Text(title) }
                 }
             }
         }
@@ -245,7 +249,7 @@ internal fun ProfileScreen(
             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (environment.mode.isReal) "账号" else "当前模式", style = MaterialTheme.typography.labelMedium, color = Muted)
                 Text(if (environment.mode.isReal) username ?: "已登录" else environment.mode.label,
-                    color = Lime, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    color = CourtGreen, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 when (environment.mode) {
                     RunMode.OFFLINE_DEMO -> Text("内置构造数据 · 无需网络或账号。上传、分析和在线问答在其他环境使用。", color = Muted)
                     RunMode.HTTP_MOCK -> {
@@ -257,7 +261,7 @@ internal fun ProfileScreen(
                         host?.let { Text(it, color = Muted) }
                     }
                 }
-                if (logout != null) OutlinedButton(logout) { Text("退出登录") }
+                if (logout != null) BbaOutlinedButton(logout) { Text("退出登录") }
             }
         }
         ModeChoices(environment.mode, modes, switchMode)

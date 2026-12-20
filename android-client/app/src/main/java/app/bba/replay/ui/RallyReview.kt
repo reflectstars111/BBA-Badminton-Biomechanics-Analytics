@@ -1,6 +1,7 @@
 package app.bba.replay.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -47,7 +48,9 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
     Column(Modifier.fillMaxSize()) {
         if (opposition) SecondaryTabRow(selectedTabIndex = panel) {
             listOf("逐回合", "攻防转折").forEachIndexed { index, text ->
-                Tab(panel == index, { panel = index }, text = { Text(text) })
+                Tab(panel == index, { panel = index }, text = { Text(text) },
+                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         if (opposition && panel == 1) {
@@ -88,12 +91,14 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
                 itemsIndexed(rallies, key = { _, rally -> rally.id }) { index, rally ->
                     val isCurrent = playing?.id == rally.id
                     OutlinedCard(Modifier.fillMaxWidth(),
-                        border = BorderStroke(1.dp, if (isCurrent) Lime else MaterialTheme.colorScheme.outlineVariant),
-                        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                        border = BorderStroke(1.dp, if (isCurrent) CourtGreen else MaterialTheme.colorScheme.outlineVariant),
+                        colors = CardDefaults.outlinedCardColors(containerColor = if (isCurrent)
+                            MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                            contentColor = MaterialTheme.colorScheme.onSurface)) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text("第 ${index + 1} 回合", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                if (isCurrent) Text(" · 当前", color = Lime, style = MaterialTheme.typography.labelMedium)
+                                if (isCurrent) Text(" · 当前", color = CourtGreen, style = MaterialTheme.typography.labelMedium)
                                 Spacer(Modifier.weight(1f))
                                 TextButton({
                                     selectedRally = rally.id
@@ -280,8 +285,8 @@ private fun InitiativePanel(
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("${sideLabel(turn.side)} · ${turn.opener ?: "待核"} · 第三拍${turn.outcome.label}",
                             style = MaterialTheme.typography.titleMedium, color = when (turn.outcome) {
-                                TurnOutcome.KEPT -> Lime
-                                TurnOutcome.EVEN -> FarColor
+                                TurnOutcome.KEPT -> CourtGreen
+                                TurnOutcome.EVEN -> Muted
                                 TurnOutcome.LOST -> ColorPressure
                             })
                         EvidenceCard(turn.replay, index, session, openWindow == turn.replay.id, {
@@ -314,7 +319,7 @@ private fun InitiativeSummary(value: Initiative?, label: String) {
         .forEachIndexed { index, (kind, count) ->
             val fraction = fractions?.get(kind)
             val text = if (pressure == null || count == null) "缺失" else "$count 次" + (fraction?.let { " · ${percentage(it)}" }.orEmpty())
-            StatBar(kind.label, text, fraction, listOf(Lime, FarColor, ColorPressure)[index]) {
+            StatBar(kind.label, text, fraction, listOf(CourtGreen, Muted, ColorPressure)[index]) {
                 detail = if (pressure != null && fraction != null) {
                     "${kind.label} · $count / $pressure · ${percentage(fraction)}"
                 } else "${kind.label} · $text"
@@ -326,13 +331,11 @@ private fun InitiativeSummary(value: Initiative?, label: String) {
     }
 }
 
-private val ColorPressure = androidx.compose.ui.graphics.Color(0xFFEFB388)
-
 @Composable
 private fun <T> ChoiceMenu(label: String, current: String, entries: List<Pair<T, String>>, select: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton({ open = true }) { Text("$label · $current") }
+        BbaOutlinedButton({ open = true }) { Text("$label · $current") }
         DropdownMenu(open, { open = false }) {
             entries.forEach { (value, title) -> DropdownMenuItem(text = { Text(title) }, onClick = { select(value); open = false }) }
         }
@@ -394,8 +397,9 @@ private fun ShotRow(
     Surface(
         onClick = onSeek, modifier = Modifier.fillMaxWidth().then(if (tag == null) Modifier else Modifier.testTag(tag)),
         enabled = enabled, shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, if (active) Lime else MaterialTheme.colorScheme.outlineVariant),
+        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, if (active) CourtGreen else MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -403,14 +407,19 @@ private fun ShotRow(
                     style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Column(horizontalAlignment = Alignment.End) {
                     Text(clockText(at), style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
-                    if (enabled) Text("定位", color = Lime, style = MaterialTheme.typography.labelSmall)
+                    if (enabled) Text("定位", color = CourtGreen, style = MaterialTheme.typography.labelSmall)
                 }
             }
             Text("${sideLabel(shot.side)} · ${sourceLabel(shot.source)}" + if (active) " · 当前" else "",
-                color = if (active) Lime else Muted, style = MaterialTheme.typography.bodySmall)
-            if (showPressure) Text("本拍 ${shot.level ?: "待核"}" + (shot.pressure?.let { " · 拍后 $it" }.orEmpty()),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (shot.level in setOf("被动", "半被动")) ColorPressure else MaterialTheme.colorScheme.onSurface)
+                color = sideColor(shot.side), style = MaterialTheme.typography.bodySmall)
+            if (showPressure) {
+                val attention = shot.level == null || shot.level in setOf("被动", "半被动", "待核")
+                Text("本拍 ${shot.level ?: "待核"}" + (shot.pressure?.let { " · 拍后 $it" }.orEmpty()),
+                    modifier = if (attention) Modifier.background(MaterialTheme.colorScheme.tertiaryContainer,
+                        MaterialTheme.shapes.extraSmall).padding(horizontal = 4.dp) else Modifier,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (attention) ColorPressure else MaterialTheme.colorScheme.onSurface)
+            }
         }
     }
     if (angles.isNotEmpty()) {

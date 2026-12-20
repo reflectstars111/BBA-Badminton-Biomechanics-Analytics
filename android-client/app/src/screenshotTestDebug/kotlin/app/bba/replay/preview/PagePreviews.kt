@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
@@ -29,7 +30,7 @@ import app.bba.replay.player.*
 import app.bba.replay.ui.*
 import com.android.tools.screenshot.PreviewTest
 
-@Preview(widthDp = 393, heightDp = 852, uiMode = Configuration.UI_MODE_NIGHT_YES, showBackground = true)
+@Preview(widthDp = 393, heightDp = 852, uiMode = Configuration.UI_MODE_NIGHT_NO, showBackground = true)
 annotation class PhonePreview
 
 @Composable
@@ -235,12 +236,12 @@ private fun HeatmapPreview() = PreviewFrame {
 }
 
 @PreviewTest
-@Preview(widthDp = 360, heightDp = 800, uiMode = Configuration.UI_MODE_NIGHT_YES, showBackground = true)
+@Preview(widthDp = 360, heightDp = 800, uiMode = Configuration.UI_MODE_NIGHT_NO, showBackground = true)
 @Composable
 fun Page21SmallCalibration() = CalibrationPreview(true)
 
 @PreviewTest
-@Preview(widthDp = 852, heightDp = 393, uiMode = Configuration.UI_MODE_NIGHT_YES, showBackground = true)
+@Preview(widthDp = 852, heightDp = 393, uiMode = Configuration.UI_MODE_NIGHT_NO, showBackground = true)
 @Composable
 fun Page22LandscapeReview() = PreviewReport(tab = 1, initialItem = 1)
 
@@ -250,7 +251,7 @@ fun Page22LandscapeReview() = PreviewReport(tab = 1, initialItem = 1)
 fun Page23RallyQuality() = PreviewReport(tab = 1, initialItem = 1, collapsed = true, metadata = true)
 
 @PreviewTest
-@Preview(widthDp = 852, heightDp = 393, uiMode = Configuration.UI_MODE_NIGHT_YES, showBackground = true)
+@Preview(widthDp = 852, heightDp = 393, uiMode = Configuration.UI_MODE_NIGHT_NO, showBackground = true)
 @Composable
 fun Page24LandscapeHeatmap() = HeatmapPreview()
 
@@ -327,8 +328,8 @@ private fun PreviewReport(
         initialCoachOffsetPx = with(LocalDensity.current) { coachOffsetDp.dp.roundToPx() }) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("视频静态占位", style = MaterialTheme.typography.titleMedium)
-                Text("Compose 预览 · 未播放", color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text("视频静态占位", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                Text("Compose 预览 · 未播放", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
             }
         }
     }

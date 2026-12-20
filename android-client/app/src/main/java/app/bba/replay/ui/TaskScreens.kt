@@ -129,7 +129,7 @@ internal fun TaskHistoryContent(
             }
         }
     }
-    if (cursor != null) OutlinedButton(more, enabled = !loading) { Text("加载更多") }
+    if (cursor != null) BbaOutlinedButton(more, enabled = !loading) { Text("加载更多") }
 }
 
 @Composable
@@ -230,7 +230,7 @@ internal fun TaskDetailContent(
                     val percent = state.progress?.takeIf { it.isFinite() && it in 0.0..100.0 }
                     if (percent != null) {
                         Text("${percent.toInt()}%", style = MaterialTheme.typography.headlineLarge,
-                            fontWeight = FontWeight.SemiBold, color = Lime)
+                            fontWeight = FontWeight.SemiBold, color = CourtGreen)
                         LinearProgressIndicator({ (percent / 100).toFloat() }, Modifier.fillMaxWidth())
                     } else if (state.active) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -251,20 +251,20 @@ internal fun TaskDetailContent(
                 } else {
                     Text("该任务没有可恢复的标定参数，请重新选择录像。", color = Muted)
                 }
-                OutlinedButton(openImport) { Text("重新选片并标定") }
+                BbaOutlinedButton(openImport) { Text("重新选片并标定") }
             }
             if (state.status == "empty") {
-                OutlinedButton(openImport) { Text("更换录像") }
+                BbaOutlinedButton(openImport) { Text("更换录像") }
             }
             if (state.status == "failed") {
-                if (parameters != null) OutlinedButton(retry, enabled = !creating) { Text("重新分析") }
-                else OutlinedButton(openImport) { Text("新建分析") }
+                if (parameters != null) BbaOutlinedButton(retry, enabled = !creating) { Text("重新分析") }
+                else BbaOutlinedButton(openImport) { Text("新建分析") }
             }
         }
         issue?.let { MessageCard(it) }
         retryError?.let { MessageCard(it) }
         if (state?.active == true) Text("可返回比赛历史，稍后查看服务端任务进度。", color = Muted)
-        OutlinedButton(back, Modifier.fillMaxWidth(), enabled = !creating) { Text("返回比赛历史") }
+        BbaOutlinedButton(back, Modifier.fillMaxWidth(), enabled = !creating) { Text("返回比赛历史") }
         TextButton(refresh, enabled = !creating) { Text("刷新任务") }
     }
 }
@@ -279,14 +279,15 @@ internal fun shouldPollAfterFailure(error: Exception): Boolean = when (error) {
 @Composable
 private fun TaskStatusLabel(status: String) {
     val color = when (status) {
-        "success" -> Lime
-        "partial" -> FarColor
-        "rejected", "failed", "empty" -> MaterialTheme.colorScheme.tertiary
+        "success", "running" -> CourtGreen
+        "failed" -> MaterialTheme.colorScheme.error
+        "partial", "rejected", "empty", "queued" -> MaterialTheme.colorScheme.tertiary
         else -> Muted
     }
     val background = when (status) {
-        "success" -> MaterialTheme.colorScheme.primaryContainer
-        "rejected", "failed", "empty" -> MaterialTheme.colorScheme.tertiaryContainer
+        "success", "running" -> MaterialTheme.colorScheme.primaryContainer
+        "failed" -> MaterialTheme.colorScheme.errorContainer
+        "partial", "rejected", "empty", "queued" -> MaterialTheme.colorScheme.tertiaryContainer
         else -> MaterialTheme.colorScheme.surfaceContainerHighest
     }
     Surface(color = background, shape = MaterialTheme.shapes.small) {

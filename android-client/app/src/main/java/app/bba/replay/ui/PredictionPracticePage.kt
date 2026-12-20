@@ -88,13 +88,17 @@ internal fun PredictionPracticePage(
                             Text(if (reviewing) "正在观察，第二拍自动暂停" else if (index in seen) "已完成前两拍观察"
                                 else if (!available) "原片暂不可定位" else "等待观察", color = Muted,
                                 style = MaterialTheme.typography.bodySmall)
+                            if (selected == index && observing) session.observationNotice?.let {
+                                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            }
                             Button({ if (reviewing) session.pause() else observe(index) }, Modifier.fillMaxWidth(),
                                 enabled = available) {
                                 if (!reviewing) {
                                     Icon(Icons.Default.PlayArrow, contentDescription = null, Modifier.size(20.dp))
                                     Spacer(Modifier.width(4.dp))
                                 }
-                                Text(if (reviewing) "暂停观察" else if (index in seen) "重看前两拍" else "播放前两拍")
+                                Text(if (reviewing) "暂停观察" else if (index in seen ||
+                                    (selected == index && session.observationNotice != null)) "重看前两拍" else "播放前两拍")
                             }
                             if (choice != null) {
                                 val last = clip.replay.shots.last()

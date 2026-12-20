@@ -1,6 +1,7 @@
 package app.bba.replay.data
 
 import app.bba.replay.player.ObservationStopAction
+import app.bba.replay.player.OBSERVATION_CONFIRM_TIMEOUT_MS
 import app.bba.replay.player.observationStopAction
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,14 +12,21 @@ class PredictionPracticeTest {
     @Test fun observationStopsAtSecondShotEvenWithoutReadyMediaAndOnlyConfirmsExactReadyPause() {
         val end = teachingQuestions(demo).single().clips[0].observation.endMs
         fun action(position: Long, duration: Long = 14_200, ready: Boolean = true,
-            ended: Boolean = false, settling: Boolean = false, playing: Boolean = true) =
-            observationStopAction(position, end, duration, ready, ended, settling, playing)
+            ended: Boolean = false, settling: Boolean = false, playing: Boolean = true, elapsed: Long = 0) =
+            observationStopAction(position, end, duration, ready, ended, settling, playing, elapsed)
         assertEquals(ObservationStopAction.WAIT, action(end - 1))
         assertEquals(ObservationStopAction.SEEK_AND_VERIFY, action(end + 10))
         assertEquals(ObservationStopAction.SEEK_UNCONFIRMED, action(end, ready = false))
         assertEquals(ObservationStopAction.SEEK_UNCONFIRMED, action(end, duration = -1))
         assertEquals(ObservationStopAction.WAIT, action(end, ready = false, settling = true, playing = false))
         assertEquals(ObservationStopAction.WAIT, action(end + 1, settling = true, playing = false))
+        assertEquals(ObservationStopAction.WAIT, action(end + 1, settling = true, playing = false,
+            elapsed = OBSERVATION_CONFIRM_TIMEOUT_MS - 1))
+        assertEquals(ObservationStopAction.TIMEOUT, action(end + 1, settling = true, playing = false,
+            elapsed = OBSERVATION_CONFIRM_TIMEOUT_MS))
+        assertEquals(ObservationStopAction.COMPLETE, action(end, settling = true, playing = false,
+            elapsed = OBSERVATION_CONFIRM_TIMEOUT_MS))
+        assertEquals(ObservationStopAction.WAIT, action(end - 1, elapsed = OBSERVATION_CONFIRM_TIMEOUT_MS * 10))
         assertEquals(ObservationStopAction.WAIT, action(end, settling = true, playing = true))
         assertEquals(ObservationStopAction.COMPLETE, action(end, settling = true, playing = false))
         assertEquals(ObservationStopAction.CANCEL, action(end, duration = end))

@@ -20,6 +20,7 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import app.bba.replay.BuildConfig
 import app.bba.replay.availableModes
 import app.bba.replay.buildDemoEnvironment
+import app.bba.replay.demoTraining
 import app.bba.replay.data.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -35,6 +36,8 @@ internal fun BbaRoot(activity: Activity) {
             }
         } else {
             val environment = remember(mode) { requireNotNull(buildDemoEnvironment(mode)) }
+            val training = remember(environment) { demoTraining(mode) }
+            DisposableEffect(training) { onDispose { training?.close() } }
             val files = remember(environment) {
                 environment.workflow?.let { AccountFiles(activity.applicationContext, "mock|${environment.mockEndpoint}") }
             }
@@ -48,7 +51,7 @@ internal fun BbaRoot(activity: Activity) {
             }
             SessionViewModels {
                 AppNavigation(environment, activity, coordinator, files, null, null, null,
-                    availableModes, switch, null, {})
+                    availableModes, switch, null, {}, training = training)
             }
         }
     }
@@ -88,7 +91,8 @@ private fun RealRoot(activity: Activity, mode: RunMode, switch: (RunMode) -> Uni
         }
         SessionViewModels {
             AppNavigation(real, activity, coordinator, realFiles, account.health,
-                session.username, base?.host, availableModes, switch, manager::logout, manager::refreshHealth, account.healthStatus)
+                session.username, base?.host, availableModes, switch, manager::logout, manager::refreshHealth, account.healthStatus,
+                training = manager.training)
         }
     } else {
         LoginScreen(account, mode, base?.host, availableModes, switch, manager::login)

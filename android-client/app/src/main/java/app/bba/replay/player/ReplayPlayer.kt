@@ -65,11 +65,12 @@ internal const val EVIDENCE_STOP_INTERVAL_MS = 20L
 internal fun boundedPlaybackPosition(current: Long, duration: Long): Long =
     current.coerceIn(0L, if (duration >= 0) duration else Long.MAX_VALUE)
 
-internal enum class ObservationStopAction { WAIT, CANCEL, SEEK_UNCONFIRMED, SEEK_AND_VERIFY, COMPLETE }
+internal const val OBSERVATION_CONFIRM_TIMEOUT_MS = 3000L
+internal enum class ObservationStopAction { WAIT, CANCEL, SEEK_UNCONFIRMED, SEEK_AND_VERIFY, COMPLETE, TIMEOUT }
 
 internal fun observationStopAction(
     current: Long, end: Long, duration: Long, ready: Boolean, ended: Boolean,
-    settling: Boolean, playbackIntent: Boolean,
+    settling: Boolean, playbackIntent: Boolean, confirmationElapsedMs: Long = 0L,
 ): ObservationStopAction {
     if (duration > 0 && end >= duration) return ObservationStopAction.CANCEL
     if (ended) return if (current >= end) ObservationStopAction.SEEK_UNCONFIRMED else ObservationStopAction.CANCEL
@@ -77,8 +78,9 @@ internal fun observationStopAction(
     if (!settling && current >= end) {
         return if (usable) ObservationStopAction.SEEK_AND_VERIFY else ObservationStopAction.SEEK_UNCONFIRMED
     }
-    return if (settling && usable && current == end && !playbackIntent) ObservationStopAction.COMPLETE
-        else ObservationStopAction.WAIT
+    if (settling && usable && current == end && !playbackIntent) return ObservationStopAction.COMPLETE
+    if (settling && confirmationElapsedMs >= OBSERVATION_CONFIRM_TIMEOUT_MS) return ObservationStopAction.TIMEOUT
+    return ObservationStopAction.WAIT
 }
 
 internal interface ReplayControls {
@@ -161,7 +163,9 @@ internal class ReplaySession(
     var stopAt by mutableStateOf<Long?>(null)
         private set
     private var observationComplete: (() -> Unit)? = null
-    private var observationSettling = false
+    private var observationConfirmStarted: Long? = null
+    var observationNotice by mutableStateOf<String?>(null)
+        private set
     private var beforePractice: ReplayBookmark? = null
     private var lastExactSeek: Long? = null
     private var initialStartCheck: Long? = null
@@ -249,20 +253,28 @@ internal class ReplaySession(
             when (observationStopAction(current, end, total,
                 ready = player.playbackState == Player.STATE_READY && videoRendered,
                 ended = player.playbackState == Player.STATE_ENDED,
-                settling = observationSettling, playbackIntent = player.playWhenReady)) {
+                settling = observationConfirmStarted != null, playbackIntent = player.playWhenReady,
+                confirmationElapsedMs = observationConfirmStarted?.let { SystemClock.elapsedRealtime() - it } ?: 0L)) {
                 ObservationStopAction.CANCEL -> pause()
-                ObservationStopAction.SEEK_UNCONFIRMED -> seekPaused(end)
+                ObservationStopAction.SEEK_UNCONFIRMED -> {
+                    seekPaused(end)
+                    observationNotice = "本次停点未确认，请重看前两拍"
+                }
                 ObservationStopAction.SEEK_AND_VERIFY -> {
                     seekPaused(end)
                     if (!failed) {
                         stopAt = end
                         observationComplete = complete
-                        observationSettling = true
+                        observationConfirmStarted = SystemClock.elapsedRealtime()
                     }
                 }
                 ObservationStopAction.COMPLETE -> {
                     clearStop()
                     complete()
+                }
+                ObservationStopAction.TIMEOUT -> {
+                    pause()
+                    observationNotice = "本次停点未确认，请重看前两拍"
                 }
                 ObservationStopAction.WAIT -> Unit
             }
@@ -276,7 +288,8 @@ internal class ReplaySession(
     private fun clearStop() {
         stopAt = null
         observationComplete = null
-        observationSettling = false
+        observationConfirmStarted = null
+        observationNotice = null
     }
 
     override fun pause() {

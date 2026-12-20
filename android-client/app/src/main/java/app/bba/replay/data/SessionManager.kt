@@ -26,9 +26,12 @@ internal class SessionManager(private val context: Context, private val base: Ht
     private val mutable = MutableStateFlow(AccountState())
     val state = mutable.asStateFlow()
     private val accounts = mutableMapOf<String, AccountFiles>()
+    var training: TrainingRepository? = null
+        private set
     private var healthJob: Job? = null
 
     override fun onCleared() {
+        training?.close()
         backend?.closeAsync()
         super.onCleared()
     }
@@ -39,6 +42,8 @@ internal class SessionManager(private val context: Context, private val base: Ht
 
     private fun authenticated(session: Session) {
         files(session)
+        training?.close()
+        training = TrainingRepository(AtomicTrainingStorage(context, mode, requireNotNull(base).toString(), session.userId))
         mutable.update { it.copy(session = session, generation = it.generation + 1) }
     }
 
@@ -128,6 +133,8 @@ internal class SessionManager(private val context: Context, private val base: Ht
 
     private fun clear(session: Session, message: String, revoke: Boolean) {
         val generation = mutable.value.generation
+        training?.close()
+        training = null
         val discarded = if (revoke) accounts.remove(session.userId)?.also { it.discard() } else null
         mutable.update { it.copy(session = null, busy = true, message = message) }
         viewModelScope.launch {

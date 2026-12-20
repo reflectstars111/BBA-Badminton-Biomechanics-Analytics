@@ -50,6 +50,7 @@ internal fun AppNavigation(
     logout: (() -> Unit)?,
     refreshHealth: () -> Unit,
     healthStatus: HealthStatus = HealthStatus.CURRENT,
+    training: TrainingRepository? = null,
 ) {
     val workflow = environment.workflow
     val reports = environment.repository
@@ -103,6 +104,8 @@ internal fun AppNavigation(
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route ?: "matches"
+    var trainingAthlete by remember(training) { mutableStateOf<String?>(null) }
+    var trainingGoal by remember(training) { mutableStateOf(TrainingGoal.KEEP) }
     val pending = latest?.let { it.analysisId == null } == true
     LaunchedEffect(route) {
         if (route == "matches" && recovery != null) {
@@ -169,7 +172,12 @@ internal fun AppNavigation(
                     },
                 )
             }
-            composable("profile") { ProfileScreen(environment, username, host, modes, switchMode, logout) }
+            composable("profile") { ProfileScreen(environment, username, host, modes, switchMode, logout,
+                openTraining = training?.let { { nav.navigate("training") { launchSingleTop = true } } }) }
+            if (training != null) composable("training") {
+                TrainingScreen(training, trainingAthlete, { trainingAthlete = it }, trainingGoal, { trainingGoal = it },
+                    back = { nav.popBackStack() })
+            }
             if (workflow != null && coordinator != null && files != null) {
                 composable("import") {
                     if (pending) FlowPage("新建分析", environment.isMock, { nav.popBackStack() }) {
@@ -360,6 +368,7 @@ internal fun ProfileScreen(
     modes: List<RunMode>,
     switchMode: (RunMode) -> Unit,
     logout: (() -> Unit)?,
+    openTraining: (() -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -381,6 +390,13 @@ internal fun ProfileScreen(
                     }
                 }
                 if (logout != null) BbaOutlinedButton(logout) { Text("退出登录") }
+            }
+        }
+        if (openTraining != null) Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("训练记录", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(if (environment.offline) "离线教学 · 临时训练自记" else "本机训练自记 · 观察训练达成率变化", color = Muted)
+                Button(openTraining, Modifier.fillMaxWidth()) { Text("进入训练记录") }
             }
         }
         ModeChoices(environment.mode, modes, switchMode)

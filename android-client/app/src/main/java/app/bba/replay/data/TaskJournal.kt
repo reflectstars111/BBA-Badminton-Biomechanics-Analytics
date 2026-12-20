@@ -15,6 +15,7 @@ internal data class TaskSubmission(
     val request: AnalysisRequest,
     val analysisId: String? = null,
     val draftId: String? = null,
+    val conflict: Boolean = false,
 )
 
 internal interface SubmissionStorage {
@@ -34,9 +35,10 @@ internal class AccountData {
     @Synchronized fun discard() { discarded = true }
 }
 
-internal class AccountFiles(context: Context, owner: String, val access: AccountData = AccountData()) {
+internal class AccountFiles(context: Context, owner: String, val access: AccountData = AccountData(), recoveryOwner: String = owner) {
     private val key = localKey(owner)
     val journal = TaskJournal(context, owner, access)
+    val recovery = AccountRecovery(context, recoveryOwner, access)
     private val cache = File(context.cacheDir, "account-$key")
 
     fun temporaryUpload() = access.access {
@@ -48,6 +50,7 @@ internal class AccountFiles(context: Context, owner: String, val access: Account
 
     fun clear() {
         journal.delete()
+        recovery.clear()
         if (cache.exists() && !cache.deleteRecursively()) throw IOException("Cannot clear account cache")
     }
 }
@@ -90,6 +93,7 @@ internal class PendingSubmission : IOException()
 internal class SubmissionCoordinator(
     private val repository: WorkflowRepository,
     private val journal: SubmissionStorage,
+    private val submitted: suspend (TaskSubmission) -> Unit = {},
 ) {
     suspend fun latest(): TaskSubmission? = mutex.withLock { journal.read() }
 
@@ -101,6 +105,7 @@ internal class SubmissionCoordinator(
         val prior = journal.read()
         val current = when {
             prior == null -> newEntry(request, draftId)
+            prior.analysisId == null && prior.conflict -> throw PendingSubmission()
             prior.analysisId == null && prior.request != request -> throw PendingSubmission()
             prior.analysisId == null -> prior
             prior.request != request || restartFrom == prior.analysisId ||
@@ -112,19 +117,34 @@ internal class SubmissionCoordinator(
 
     suspend fun resume(): AnalysisTask? = mutex.withLock { journal.read()?.let { finish(it) } }
 
+    suspend fun abandonConflict(key: String): Boolean = mutex.withLock {
+        val entry = journal.read()
+        if (entry?.key != key || entry.analysisId != null || !entry.conflict) return@withLock false
+        journal.clear()
+        true
+    }
+
     private suspend fun newEntry(request: AnalysisRequest, draftId: String?) =
         TaskSubmission(UUID.randomUUID().toString(), request, draftId = draftId).also { journal.save(it) }
 
     private suspend fun finish(entry: TaskSubmission): AnalysisTask {
-        entry.analysisId?.let { return repository.task(it) }
+        entry.analysisId?.let { submitted(entry); return repository.task(it) }
+        if (entry.conflict) throw PendingSubmission()
         val task = try {
             repository.create(entry.key, entry.request)
         } catch (error: ApiFailure) {
             // A validated rejection cannot have created a task for this request.
             if (error.status == 422 || error.status == 404) withContext(NonCancellable) { journal.clear() }
+            else if (error.status == 409 && error.code == "IDEMPOTENCY_CONFLICT") {
+                withContext(NonCancellable) { journal.save(entry.copy(conflict = true)) }
+            }
             throw error
         }
-        withContext(NonCancellable) { journal.save(entry.copy(analysisId = task.id)) }
+        withContext(NonCancellable) {
+            val saved = entry.copy(analysisId = task.id)
+            journal.save(saved)
+            submitted(saved)
+        }
         return task
     }
 

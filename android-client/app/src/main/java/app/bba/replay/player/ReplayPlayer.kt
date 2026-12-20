@@ -30,6 +30,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import app.bba.replay.BuildConfig
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DecoderReuseEvaluation
@@ -123,6 +124,8 @@ internal class ReplaySession(
         private set
     override var failed by mutableStateOf(false)
         private set
+    var unavailableMedia by mutableStateOf(false)
+        private set
     override var speed by mutableFloatStateOf(restored.speed)
         private set
     override var audio by mutableStateOf(PlaybackAudio.UNKNOWN)
@@ -132,6 +135,7 @@ internal class ReplaySession(
     var stopAt by mutableStateOf<Long?>(null)
         private set
     private var lastExactSeek: Long? = null
+    private var initialStartCheck: Long? = null
     private val diagnostics = if (BuildConfig.DEBUG) PlaybackDiagnostics(SystemClock::elapsedRealtime) else null
 
     private val analytics = diagnostics?.let { stats ->
@@ -147,7 +151,16 @@ internal class ReplaySession(
     }
 
     val listener = object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) { sync() }
+        override fun onEvents(player: Player, events: Player.Events) {
+            val start = initialStartCheck
+            val total = player.duration
+            if (start != null && total >= 0 && player.playbackState != Player.STATE_IDLE) {
+                initialStartCheck = null
+                val bounded = boundedPlaybackPosition(start, total)
+                if (bounded != start && player.currentPosition != bounded) player.seekTo(bounded)
+            }
+            sync()
+        }
         override fun onRenderedFirstFrame() {
             videoRendered = true
             diagnostics?.firstFrame()
@@ -166,6 +179,9 @@ internal class ReplaySession(
         override fun onPlayerError(error: PlaybackException) {
             stopAt = null
             failed = true
+            unavailableMedia = generateSequence<Throwable>(error) { it.cause }
+                .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                .any { it.responseCode in setOf(403, 404, 410) }
             diagnostics?.interrupted()
         }
     }
@@ -204,6 +220,7 @@ internal class ReplaySession(
     }
 
     override fun seekPaused(target: Long) {
+        initialStartCheck = null
         val bounded = boundedPlaybackPosition(target, player.duration)
         pause()
         if (lastExactSeek != bounded || player.currentPosition != bounded) {
@@ -279,6 +296,7 @@ internal class ReplaySession(
     private fun selectMedia(target: VideoTrack, start: Long) {
         val url = if (target == VideoTrack.SOURCE) sourceUrl else requireNotNull(analysisUrl)
         pause()
+        initialStartCheck = null
         track = target
         position = start
         duration = C.TIME_UNSET
@@ -286,9 +304,11 @@ internal class ReplaySession(
         lastExactSeek = null
         videoRendered = false
         failed = false
+        unavailableMedia = false
         buffering = true
         diagnostics?.beginTrack()
         player.setMediaItem(MediaItem.fromUri(url), start)
+        initialStartCheck = start
         player.prepare()
         diagnostics?.state(player.playbackState)
     }
@@ -313,6 +333,7 @@ internal class ReplaySession(
     }
 
     fun retry() {
+        if (unavailableMedia) return
         failed = false
         pause()
         diagnostics?.beginTrack()
@@ -365,6 +386,14 @@ internal fun rememberReplaySession(
         }
     }
 
+    var savedTrack by remember(session) { mutableStateOf(session.track) }
+    LaunchedEffect(session, session.track) {
+        if (savedTrack != session.track) {
+            savedTrack = session.track
+            save(session.bookmark())
+        }
+    }
+
     LaunchedEffect(session) {
         while (true) {
             session.sync()
@@ -410,6 +439,8 @@ internal fun ReplayVideoSurface(session: ReplaySession) {
         update = { if (it.player !== session.player) it.player = session.player },
     )
     when {
+        session.unavailableMedia -> Text("视频资源不可访问或已过期，请返回比赛历史后重新打开报告。",
+            Modifier.padding(16.dp), color = ComposeColor.White)
         session.failed -> Button(session::retry) { Text("视频无法播放，重试") }
         session.buffering || !session.videoRendered -> CircularProgressIndicator(Modifier.size(30.dp), color = VideoHighlight)
     }

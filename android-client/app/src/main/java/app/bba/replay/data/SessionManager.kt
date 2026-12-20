@@ -15,17 +15,21 @@ internal data class AccountState(
     val busy: Boolean = true,
     val message: String? = null,
     val generation: Int = 0,
+    val healthStatus: HealthStatus = HealthStatus.FETCHING,
 )
 
-internal class SessionManager(private val context: Context, private val base: HttpUrl?) : ViewModel() {
+internal enum class HealthStatus { FETCHING, CURRENT, FAILED }
+
+internal class SessionManager(private val context: Context, private val base: HttpUrl?, private val mode: RunMode) : ViewModel() {
     private val backend = base?.let(::AuthRepository)
     private val storage = base?.let { SessionStore(context, it.toString()) }
     private val mutable = MutableStateFlow(AccountState())
     val state = mutable.asStateFlow()
     private val accounts = mutableMapOf<String, AccountFiles>()
+    private var healthJob: Job? = null
 
     fun files(session: Session): AccountFiles = accounts.getOrPut(session.userId) {
-        AccountFiles(context, "real|$base|${session.userId}")
+        AccountFiles(context, "real|$base|${session.userId}", recoveryOwner = recoveryOwner(mode, base.toString(), session.userId))
     }
 
     private fun authenticated(session: Session) {
@@ -67,15 +71,18 @@ internal class SessionManager(private val context: Context, private val base: Ht
     }
 
     fun refreshHealth() {
-        val api = backend ?: return
-        viewModelScope.launch {
+        if (healthJob?.isActive == true) return
+        val api = backend ?: run { mutable.update { it.copy(healthStatus = HealthStatus.FAILED) }; return }
+        mutable.update { it.copy(healthStatus = HealthStatus.FETCHING) }
+        healthJob = viewModelScope.launch {
             try {
                 val health = api.health()
-                mutable.update { it.copy(health = health) }
+                if (health.maxBytes <= 0 || health.retentionDays < 0) throw ProtocolFailure()
+                mutable.update { it.copy(health = health, healthStatus = HealthStatus.CURRENT) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // A health failure must not discard a usable session or a previously observed limit.
+                mutable.update { it.copy(healthStatus = HealthStatus.FAILED) }
             }
         }
     }

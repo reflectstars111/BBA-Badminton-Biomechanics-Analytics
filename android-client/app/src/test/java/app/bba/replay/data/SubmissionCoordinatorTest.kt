@@ -90,6 +90,33 @@ class SubmissionCoordinatorTest {
         assertNull(task.copy(stage = "player_tracking").calibrationRecovery(request))
     }
 
+    @Test fun explicitConflictCanOnlyBeAbandonedByItsOwnKey() = runBlocking {
+        val journal = Journal()
+        val server = Tasks(journal, dropFirstResponse = true, failure = ApiFailure(409, null, "IDEMPOTENCY_CONFLICT"))
+        val coordinator = SubmissionCoordinator(server, journal)
+        assertTrue(runCatching { coordinator.submit(request, draftId = "draft") }.exceptionOrNull() is ApiFailure)
+        val conflict = requireNotNull(journal.entry)
+        assertTrue(conflict.conflict)
+        assertFalse(coordinator.abandonConflict("different-key"))
+        assertTrue(runCatching { coordinator.resume() }.exceptionOrNull() is PendingSubmission)
+        assertEquals(1, server.keys.size)
+        assertTrue(coordinator.abandonConflict(conflict.key))
+        assertNull(journal.entry)
+        coordinator.submit(request, draftId = "draft")
+        assertEquals(2, server.keys.distinct().size)
+
+        for (failure in listOf(ApiFailure(409, null, "PREVIEW_LIMIT"), ApiFailure(409, null), ApiFailure(401, null),
+            ApiFailure(429, null), ApiFailure(503, null, retryable = false), IOException())) {
+            val pending = Journal()
+            val other = SubmissionCoordinator(Tasks(pending, dropFirstResponse = true, failure = failure), pending)
+            runCatching { other.submit(request) }
+            val entry = requireNotNull(pending.entry)
+            assertFalse(entry.conflict)
+            assertFalse(other.abandonConflict(entry.key))
+            assertEquals(entry, pending.entry)
+        }
+    }
+
     private class Journal : SubmissionStorage {
         val access = AccountData()
         var entry: TaskSubmission? = null

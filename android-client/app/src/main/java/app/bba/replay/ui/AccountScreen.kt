@@ -39,7 +39,12 @@ internal fun BbaRoot(activity: Activity) {
                 environment.workflow?.let { AccountFiles(activity.applicationContext, "mock|${environment.mockEndpoint}") }
             }
             val coordinator = remember(environment, files) {
-                environment.workflow?.let { SubmissionCoordinator(it, requireNotNull(files).journal) }
+                environment.workflow?.let { workflow ->
+                    val accountFiles = requireNotNull(files)
+                    SubmissionCoordinator(workflow, accountFiles.journal) { entry ->
+                        accountFiles.recovery.draft.clearIf { it.wasSubmitted(entry) }
+                    }
+                }
             }
             SessionViewModels {
                 AppNavigation(environment, activity, coordinator, files, null, null, null,
@@ -61,7 +66,7 @@ private fun SessionViewModels(content: @Composable () -> Unit) {
 @Composable
 private fun RealRoot(activity: Activity, mode: RunMode, switch: (RunMode) -> Unit) {
     val base = remember { BuildConfig.REAL_API_URL.toHttpUrlOrNull() }
-    val manager: SessionManager = viewModel { SessionManager(activity.applicationContext, base) }
+    val manager: SessionManager = viewModel { SessionManager(activity.applicationContext, base, mode) }
     val account by manager.state.collectAsStateWithLifecycle()
     val session = account.session
     val realFiles = remember(session, account.generation) { session?.let(manager::files) }
@@ -77,11 +82,13 @@ private fun RealRoot(activity: Activity, mode: RunMode, switch: (RunMode) -> Uni
     }
     if (real != null && session != null && realFiles != null) key(session.userId, account.generation) {
         val coordinator = remember(real, realFiles) {
-            SubmissionCoordinator(requireNotNull(real.workflow), realFiles.journal)
+            SubmissionCoordinator(requireNotNull(real.workflow), realFiles.journal) { entry ->
+                realFiles.recovery.draft.clearIf { it.wasSubmitted(entry) }
+            }
         }
         SessionViewModels {
             AppNavigation(real, activity, coordinator, realFiles, account.health,
-                session.username, base?.host, availableModes, switch, manager::logout, manager::refreshHealth)
+                session.username, base?.host, availableModes, switch, manager::logout, manager::refreshHealth, account.healthStatus)
         }
     } else {
         LoginScreen(account, mode, base?.host, availableModes, switch, manager::login)

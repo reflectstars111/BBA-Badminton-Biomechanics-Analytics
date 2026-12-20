@@ -31,33 +31,22 @@ import app.bba.replay.BuildConfig
 import app.bba.replay.data.*
 import app.bba.replay.player.*
 import okhttp3.OkHttpClient
+import kotlinx.coroutines.CancellationException
 
 @Composable
 internal fun ReportScreen(
-    id: String, repository: ReportRepository, mode: RunMode, activity: Activity, back: () -> Unit,
+    id: String, repository: ReportRepository, mode: RunMode, activity: Activity,
+    recovery: RecoverySlot<ReportResume>? = null, restored: ReportResume? = null, back: () -> Unit,
 ) {
     val model: ReportViewModel = viewModel(key = id) { ReportViewModel(id, repository) }
     val state by model.state.collectAsStateWithLifecycle()
-    var tab by rememberSaveable { mutableIntStateOf(0) }
     var fullscreen by rememberSaveable { mutableStateOf(false) }
-    var sourceMs by rememberSaveable(id) { mutableLongStateOf(0) }
-    var analysisMs by rememberSaveable(id) { mutableLongStateOf(0) }
-    var analysisSelected by rememberSaveable(id) { mutableStateOf(false) }
-    var speed by rememberSaveable(id) { mutableFloatStateOf(1f) }
-    var muted by rememberSaveable(id) { mutableStateOf(false) }
     val report = state.report
-    val session = if (report != null) rememberReplaySession(
-        report.sourceUrl, report.analysisVideoUrl, repository.mediaClient,
-        ReplayBookmark(if (analysisSelected) VideoTrack.ANALYSIS else VideoTrack.SOURCE, sourceMs, analysisMs, speed, muted),
-        localDemo = report.localDemo,
-        timeline = report.videoTimeline,
-    ) {
-        sourceMs = it.sourceMs
-        analysisMs = it.analysisMs
-        analysisSelected = it.track == VideoTrack.ANALYSIS
-        speed = it.speed
-        muted = it.muted
-    } else null
+    LaunchedEffect(state.unavailable) {
+        if (state.unavailable) try { recovery?.clearIf { it.taskId == id } }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: java.io.IOException) { /* The report error is already visible. */ }
+    }
 
     BackHandler(fullscreen) { fullscreen = false }
     DisposableEffect(activity, fullscreen) {
@@ -65,10 +54,42 @@ internal fun ReportScreen(
         if (fullscreen) activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         onDispose { if (fullscreen) activity.requestedOrientation = previous }
     }
-    ReportPage(state, repository.mediaClient, session, mode, tab, { tab = it },
-        fullscreen, { fullscreen = !fullscreen }, back,
-        model::ask, model::retry, model::changeSide, model::refresh) {
-        if (session != null) ReplayVideoSurface(session)
+    if (report == null) {
+        ReportPage(state, repository.mediaClient, null, mode, 0, {}, false, {}, back,
+            model::ask, model::retry, model::changeSide, model::refresh) {}
+        return
+    }
+    key(report.revision) {
+        val valid = remember(restored, report.revision, report.analysisVideoUrl) { restored?.forReport(report) }
+        var tab by rememberSaveable(id, report.revision) { mutableIntStateOf(valid?.tab ?: 0) }
+        var side by rememberSaveable(id, report.revision) { mutableStateOf(valid?.side) }
+        var sourceMs by rememberSaveable(id, report.revision) { mutableLongStateOf(valid?.sourceMs ?: 0) }
+        var analysisMs by rememberSaveable(id, report.revision) { mutableLongStateOf(valid?.analysisMs ?: 0) }
+        var analysisSelected by rememberSaveable(id, report.revision) { mutableStateOf(valid?.track == VideoTrack.ANALYSIS) }
+        var speed by rememberSaveable(id, report.revision) { mutableFloatStateOf(1f) }
+        var muted by rememberSaveable(id, report.revision) { mutableStateOf(false) }
+        val notice = when {
+            restored == null -> null
+            valid == null -> "报告已更新，将从当前版本开始复盘。"
+            restored.track != valid.track -> "原分析成片不可用，已恢复原片位置。"
+            else -> "已恢复上次复盘位置，点击播放继续。"
+        }
+        val session = rememberReplaySession(
+            report.sourceUrl, report.analysisVideoUrl, repository.mediaClient,
+            ReplayBookmark(if (analysisSelected) VideoTrack.ANALYSIS else VideoTrack.SOURCE, sourceMs, analysisMs, speed, muted),
+            localDemo = report.localDemo, timeline = report.videoTimeline,
+        ) {
+            sourceMs = it.sourceMs
+            analysisMs = it.analysisMs
+            analysisSelected = it.track == VideoTrack.ANALYSIS
+            speed = it.speed
+            muted = it.muted
+            if (!report.localDemo) recovery?.saveAsync(ReportResume(report.id, report.revision, it.track,
+                it.sourceMs, it.analysisMs, tab, side ?: report.availableSides().firstOrNull()))
+        }
+        ReportPage(state, repository.mediaClient, session, mode, tab, { tab = it },
+            fullscreen, { fullscreen = !fullscreen }, back, model::ask, model::retry, model::changeSide, model::refresh,
+            resumeNotice = notice, initialSide = side, onSideSelected = { side = it }) { ReplayVideoSurface(session) }
     }
 }
 
@@ -93,6 +114,7 @@ internal fun ReportPage(
     initialCollapsed: Boolean = false,
     initialCoachClip: String? = null,
     initialCoachOffsetPx: Int = 0,
+    resumeNotice: String? = null, initialSide: String? = null, onSideSelected: (String?) -> Unit = {},
     videoSurface: @Composable () -> Unit,
 ) {
     val report = state.report
@@ -128,9 +150,12 @@ internal fun ReportPage(
         if (report == null || playback == null) {
             Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
                 if (state.loading) CircularProgressIndicator()
-                else MessageCard(state.error ?: "暂无报告", "重试", refresh)
+                else if (state.retryAllowed) MessageCard(state.error ?: "暂无报告", "重试", refresh)
+                else MessageCard(state.error ?: "报告不可用", "返回比赛", back)
             }
         } else {
+            if (!fullscreen && resumeNotice != null) Text(resumeNotice, Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                color = Muted, style = MaterialTheme.typography.bodySmall)
             val reveal by rememberUpdatedState<() -> Unit>({
                 collapsed = false
                 focus.clearFocus()
@@ -250,7 +275,8 @@ internal fun ReportPage(
                             }
                     }
                     if (state.error != null) {
-                        TextButton(refresh) { Text("${state.error}  重试") }
+                        if (state.retryAllowed) TextButton(refresh) { Text("${state.error}  重试") }
+                        else Text(state.error, Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.error)
                     } else if (state.loading) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
@@ -260,7 +286,7 @@ internal fun ReportPage(
                                 0 -> ReportOverview(report, session.sourceDuration, mediaClient, initialBodyItem, session::pause)
                                 1 -> RallyReview(report, rallies, session, mediaClient, initialRallyPanel, initialBodyItem)
                                 2 -> CoachTab(report, state, session, ask, retry, switch, refresh, initialBodyItem,
-                                    initialCoachClip, initialCoachOffsetPx)
+                                    initialCoachClip, initialCoachOffsetPx, initialSide, onSideSelected)
                             }
                         }
                     }

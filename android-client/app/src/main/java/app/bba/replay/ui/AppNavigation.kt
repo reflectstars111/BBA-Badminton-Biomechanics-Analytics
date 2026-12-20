@@ -31,6 +31,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import app.bba.replay.data.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,14 +49,84 @@ internal fun AppNavigation(
     switchMode: (RunMode) -> Unit,
     logout: (() -> Unit)?,
     refreshHealth: () -> Unit,
+    healthStatus: HealthStatus = HealthStatus.CURRENT,
 ) {
     val workflow = environment.workflow
     val reports = environment.repository
-    var draft by remember { mutableStateOf(AnalysisDraft()) }
+    val recovery = files?.recovery
+    var draft by remember { mutableStateOf(AnalysisDraft(recovery = recovery)) }
+    var recent by remember { mutableStateOf<ReportResume?>(null) }
+    var latest by remember { mutableStateOf<TaskSubmission?>(null) }
+    var ready by remember { mutableStateOf(files == null) }
+    var recoveryError by remember { mutableStateOf<String?>(null) }
+    var loadAttempt by remember { mutableIntStateOf(0) }
+    var abandon by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun updateLatest(entry: TaskSubmission?) {
+        latest = entry
+        if (draft.snapshot().wasSubmitted(entry)) draft = AnalysisDraft(recovery = recovery)
+    }
+    LaunchedEffect(files, loadAttempt) {
+        if (recovery != null) try {
+            val entry = coordinator?.latest()
+            val saved = recovery.draft.read()
+            if (saved?.wasSubmitted(entry) == true) recovery.draft.clearIf { it.id == saved.id }
+            draft = AnalysisDraft(saved?.takeUnless { it.wasSubmitted(entry) }, recovery)
+            latest = entry
+            recent = if (environment.mode.isReal) recovery.report.read() else null
+            ready = true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            recoveryError = "无法读取本机恢复记录，请重试。"
+        }
+    }
+    if (!ready) {
+        Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+            if (recoveryError == null) CircularProgressIndicator()
+            else Column {
+                MessageCard(requireNotNull(recoveryError), "重试") { recoveryError = null; loadAttempt++ }
+                logout?.let { TextButton(it) { Text("退出登录") } }
+            }
+        }
+        return
+    }
     val currentHealth by rememberUpdatedState(health)
+    val currentHealthStatus by rememberUpdatedState(healthStatus)
+    LaunchedEffect(recovery, environment.mode) {
+        if (environment.mode.isReal && recovery != null) recovery.report.changes.collect {
+            try { recent = recovery.report.read() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { recoveryError = "无法读取上次复盘记录。" }
+        }
+    }
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route ?: "matches"
+    val pending = latest?.let { it.analysisId == null } == true
+    LaunchedEffect(route) {
+        if (route == "matches" && recovery != null) {
+            try {
+                updateLatest(coordinator?.latest())
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { recoveryError = "无法读取本机恢复记录，请刷新历史。" }
+        }
+    }
+    fun openImport() {
+        scope.launch {
+            try {
+                val entry = coordinator?.latest()
+                updateLatest(entry)
+                if ((entry != null && entry.analysisId == null) || draft.touched) {
+                    if (route != "matches") nav.popBackStack("matches", false)
+                } else {
+                    if (!environment.isMock) refreshHealth()
+                    nav.navigate("import") { launchSingleTop = true }
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { recoveryError = "无法读取待确认提交，请刷新历史。" }
+        }
+    }
     MainTabScaffold(environment, route, onTab = { destination ->
         nav.navigate(destination) {
             popUpTo(nav.graph.findStartDestination().id) { saveState = true }
@@ -69,16 +142,27 @@ internal fun AppNavigation(
                     localExamples = environment.localReportExamples.map { (id, title) ->
                         title to { nav.navigate("report/${Uri.encode(id)}") }
                     },
-                    newAnalysis = if (workflow == null) null else {
-                        {
-                            draft = AnalysisDraft()
-                            if (!environment.isMock) refreshHealth()
-                            nav.navigate("import")
+                    newAnalysis = if (workflow == null || pending || draft.touched) null else ::openImport,
+                    recoveryContent = {
+                        recent?.let { saved ->
+                            Button({ nav.navigate("report/${Uri.encode(saved.taskId)}?resume=true") }, Modifier.fillMaxWidth()) {
+                                Text("继续上次复盘")
+                            }
                         }
+                        if (draft.touched && !pending) {
+                            Button({
+                                if (!environment.isMock) refreshHealth()
+                                nav.navigate(if (draft.upload != null) "court" else "import")
+                            }, Modifier.fillMaxWidth()) { Text("继续上次分析") }
+                            TextButton({ abandon = true }) { Text("放弃分析草稿") }
+                        } else if (pending && draft.touched) {
+                            Text("请先处理下方待确认的提交，草稿已保留。", color = Muted)
+                        }
+                        recoveryError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     },
                     history = {
                         if (workflow != null && coordinator != null) {
-                            TaskHistory(workflow, coordinator) { id -> nav.navigate("task/${Uri.encode(id)}") }
+                            TaskHistory(workflow, coordinator, onLatest = ::updateLatest) { id -> nav.navigate("task/${Uri.encode(id)}") }
                         }
                     },
                 )
@@ -86,12 +170,19 @@ internal fun AppNavigation(
             composable("profile") { ProfileScreen(environment, username, host, modes, switchMode, logout) }
             if (workflow != null && coordinator != null && files != null) {
                 composable("import") {
-                    ImportScreen(draft, workflow, files, environment.isMock, host, currentHealth,
+                    if (pending) FlowPage("新建分析", environment.isMock, { nav.popBackStack() }) {
+                        MessageCard("请先恢复或处理待确认的提交。", "比赛历史") { nav.popBackStack("matches", false) }
+                    } else ImportScreen(draft, workflow, files, environment.isMock, host, currentHealth,
                         back = { nav.popBackStack() },
-                        next = { nav.navigate("court") { launchSingleTop = true } })
+                        next = { nav.navigate("court") { launchSingleTop = true } },
+                        healthStatus = currentHealthStatus, refreshHealth = refreshHealth)
                 }
                 composable("court") {
-                    CourtScreen(draft, workflow, coordinator, environment.isMock, { nav.popBackStack() }) { id ->
+                    if (pending) FlowPage("球场标定", environment.isMock, { nav.popBackStack() }) {
+                        MessageCard("请先恢复或处理待确认的提交。", "比赛历史") { nav.popBackStack("matches", false) }
+                    } else CourtScreen(draft, workflow, coordinator, environment.isMock, { nav.popBackStack() },
+                        reselect = { nav.navigate("import") { popUpTo("matches") } }) { id ->
+                        draft = AnalysisDraft(recovery = recovery)
                         nav.navigate("task/${Uri.encode(id)}") { popUpTo("matches") }
                     }
                 }
@@ -99,9 +190,11 @@ internal fun AppNavigation(
                     val id = requireNotNull(it.arguments?.getString("id"))
                     RecoverCourtScreen(id, workflow, coordinator, environment.isMock, { nav.popBackStack() },
                         reselect = {
-                            draft = AnalysisDraft()
-                            if (!environment.isMock) refreshHealth()
-                            nav.navigate("import") { popUpTo("matches") }
+                            if (draft.touched || pending) nav.popBackStack("matches", false)
+                            else {
+                                if (!environment.isMock) refreshHealth()
+                                nav.navigate("import") { popUpTo("matches") }
+                            }
                         },
                         openTask = { newId -> nav.navigate("task/${Uri.encode(newId)}") { popUpTo("matches") } })
                 }
@@ -110,11 +203,7 @@ internal fun AppNavigation(
                     TaskDetailScreen(id, workflow, coordinator, environment.isMock,
                         back = { nav.popBackStack() },
                         openReport = { nav.navigate("report/${Uri.encode(id)}") },
-                        openImport = {
-                            draft = AnalysisDraft()
-                            if (!environment.isMock) refreshHealth()
-                            nav.navigate("import")
-                        },
+                        openImport = ::openImport,
                         recoverCalibration = { nav.navigate("court/recover/${Uri.encode(id)}") },
                         replaceTask = { newId ->
                             nav.navigate("task/${Uri.encode(newId)}") {
@@ -124,12 +213,38 @@ internal fun AppNavigation(
                     )
                 }
             }
-            composable("report/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) {
+            composable("report/{id}?resume={resume}", arguments = listOf(
+                navArgument("id") { type = NavType.StringType },
+                navArgument("resume") { type = NavType.BoolType; defaultValue = false },
+            )) {
                 val id = requireNotNull(it.arguments?.getString("id"))
-                ReportScreen(id, reports, environment.mode, activity) { nav.popBackStack() }
+                ReportScreen(id, reports, environment.mode, activity,
+                    recovery = recovery?.report?.takeIf { environment.mode.isReal },
+                    restored = recent?.takeIf { saved -> saved.taskId == id && it.arguments?.getBoolean("resume") == true }) {
+                    nav.popBackStack()
+                }
             }
         }
     }
+    if (abandon) AlertDialog(
+        onDismissRequest = { abandon = false }, title = { Text("放弃分析草稿？") },
+        text = { Text("清除本机未提交的草稿和录像读取权限。已经上传的素材由服务按保留期限处理。") },
+        confirmButton = { TextButton({
+            abandon = false
+            val id = draft.id
+            scope.launch {
+                try {
+                    val entry = coordinator?.latest()
+                    updateLatest(entry)
+                    if (entry?.analysisId == null && entry != null) return@launch
+                    recovery?.draft?.clearIf { it.id == id }
+                    if (draft.id == id) draft = AnalysisDraft(recovery = recovery)
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { recoveryError = "无法清除分析草稿，请重试。" }
+            }
+        }) { Text("确认放弃") } },
+        dismissButton = { TextButton({ abandon = false }) { Text("取消") } },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -189,6 +304,7 @@ internal fun MatchesScreen(
     localExamples: List<Pair<String, () -> Unit>>,
     newAnalysis: (() -> Unit)?,
     scrollState: ScrollState = rememberScrollState(),
+    recoveryContent: @Composable () -> Unit = {},
     history: @Composable () -> Unit,
 ) {
     Column(
@@ -197,6 +313,7 @@ internal fun MatchesScreen(
     ) {
         Text(if (offline) "比赛复盘" else "我的比赛", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         if (newAnalysis != null) Button(newAnalysis, Modifier.fillMaxWidth()) { Text("新建分析") }
+        recoveryContent()
         if (offline) {
             Text("内置演示数据 · 无需联网。上传、分析和在线问答请切换环境。", color = Muted)
         }

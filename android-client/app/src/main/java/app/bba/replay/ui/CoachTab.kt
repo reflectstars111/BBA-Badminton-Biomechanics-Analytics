@@ -35,10 +35,12 @@ internal fun CoachTab(
     report: ReplayReport, state: ReportState, session: ReplayControls,
     ask: (String, String) -> Unit, retry: (CoachTurn) -> Unit, switch: () -> Unit, refresh: () -> Unit,
     initialItem: Int = 0, initialOpenClip: String? = null, initialScrollOffsetPx: Int = 0,
+    initialSide: String? = null, onSideSelected: (String?) -> Unit = {},
 ) {
     val sides = report.availableSides()
-    var side by rememberSaveable(report.revision) { mutableStateOf(sides.firstOrNull().orEmpty()) }
+    var side by rememberSaveable(report.revision) { mutableStateOf(initialSide?.takeIf { it in sides } ?: sides.firstOrNull().orEmpty()) }
     val selected = side.takeIf { it in sides }
+    LaunchedEffect(selected) { onSideSelected(selected) }
     var question by rememberSaveable { mutableStateOf("") }
     var more by rememberSaveable { mutableStateOf(false) }
     var openClip by rememberSaveable { mutableStateOf(initialOpenClip) }
@@ -72,6 +74,7 @@ internal fun CoachTab(
                             FilterChip(side == value, {
                                 if (side != value) {
                                     side = value
+                                    onSideSelected(value)
                                     switch()
                                 }
                             }, label = { Text("复盘${sideLabel(value)}") })

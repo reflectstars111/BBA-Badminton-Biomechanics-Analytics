@@ -24,6 +24,8 @@ internal data class ReportState(
     val loading: Boolean = true,
     val error: String? = null,
     val turns: List<CoachTurn> = emptyList(),
+    val retryAllowed: Boolean = true,
+    val unavailable: Boolean = false,
 )
 
 internal class ReportViewModel(private val id: String, private val repository: ReportRepository) : ViewModel() {
@@ -39,7 +41,7 @@ internal class ReportViewModel(private val id: String, private val repository: R
         if (loadJob?.isActive == true) return
         activeQuestion?.cancel()
         mutable.update { current ->
-            current.copy(loading = true, error = null, turns = current.turns.map {
+            current.copy(loading = true, error = null, retryAllowed = true, unavailable = false, turns = current.turns.map {
                 if (it.waiting) it.copy(waiting = false, error = "已取消，可重新发送。") else it
             })
         }
@@ -53,7 +55,11 @@ internal class ReportViewModel(private val id: String, private val repository: R
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                mutable.update { it.copy(loading = false, error = failureText(error)) }
+                val unavailable = error is ApiFailure && error.status in setOf(403, 404, 410)
+                val retryAllowed = !unavailable && (error !is ApiFailure || error.retryable != false)
+                mutable.update { it.copy(loading = false, error = failureText(error), retryAllowed = retryAllowed,
+                    unavailable = unavailable, report = it.report.takeUnless { unavailable },
+                    turns = if (unavailable) emptyList() else it.turns) }
             }
         }
     }

@@ -14,6 +14,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.bba.replay.court.*
 import app.bba.replay.data.*
 import kotlinx.coroutines.*
@@ -48,7 +51,9 @@ internal fun CourtScreen(
     }
     val options = recovery?.options ?: draft.options
     val scope = rememberCoroutineScope()
-    var frame by rememberSaveable(uploadId, options) { mutableStateOf<Int?>(null) }
+    val frameState = if (recovery == null) remember(uploadId, options) { mutableStateOf(draft.frame) }
+        else rememberSaveable(uploadId, options) { mutableStateOf<Int?>(null) }
+    var frame by frameState
     var inputFrame by rememberSaveable(uploadId, options) { mutableStateOf("") }
     var request by remember { mutableIntStateOf(0) }
     var retrying by remember { mutableStateOf(true) }
@@ -59,17 +64,32 @@ internal fun CourtScreen(
     var confirmed by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Int?>(null) }
     var loadingError by remember { mutableStateOf<String?>(null) }
+    var expiredUpload by remember { mutableStateOf(false) }
     var submitError by remember { mutableStateOf<String?>(null) }
     var submitting by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf(false) }
+    val owner = LocalLifecycleOwner.current
+    val canSave by rememberUpdatedState(recovery == null && !submitting && draft.touched)
+    DisposableEffect(owner, draft) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && canSave) draft.save()
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
 
     fun load(target: Int?) {
+        if (recovery == null && target != draft.frame) {
+            draft.clearPreview(target)
+            draft.save()
+        }
         frame = target
         confirmed = false
         preview = null
         bitmap = null
         points = emptyList()
         loadingError = null
+        expiredUpload = false
         submitError = null
         retrying = true
         request += 1
@@ -83,12 +103,18 @@ internal fun CourtScreen(
                 else loadPreviewImage(current, repository.mediaClient)
             preview = current
             bitmap = image
-            points = courtPoints(recovery?.request?.takeIf { it.previewId == current.id }?.reference ?: current.reference)
+            val savedPoints = if (recovery == null) draft.snapshot().pointsFor(current) else null
+            points = if (savedPoints != null) savedPoints.chunked(2).filter { it.size == 2 }
+                .map { Point(it[0], it[1]) }.takeIf { it.size <= 4 && it.all(Point::insideContract) }.orEmpty()
+            else courtPoints(recovery?.request?.takeIf { it.previewId == current.id }?.reference ?: current.reference)
             inputFrame = current.frame.toString()
+            confirmed = false
+            if (recovery == null) draft.acceptPreview(current, points.coordinates())
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            loadingError = if (recovery != null && error is ApiFailure && error.status in setOf(403, 404, 410)) {
+            expiredUpload = error is ApiFailure && error.status in setOf(403, 404, 410)
+            loadingError = if (expiredUpload) {
                 "原上传已失效或不可访问，请重新选择录像。"
             } else failureText(error)
         } finally {
@@ -101,21 +127,24 @@ internal fun CourtScreen(
     CourtForm(
         upload?.name ?: recovery?.name ?: uploadId, options, upload?.frameCount, recovery, mock,
         frame, inputFrame, current, bitmap, points, request, reset, confirmed, retrying, submitting,
-        loadingError, submitError, back, reselect, ::load,
+        loadingError, submitError, back, { if (recovery == null) draft.requireReselect(); reselect() }, ::load,
         onFrameInput = { inputFrame = it },
         onPoints = {
             points = it
+            if (recovery == null) draft.editPoints(points.coordinates())
             confirmed = false
             submitError = null
         },
         resetView = { reset++ }, editPoint = { editing = it },
         confirm = { confirmed = true }, submit = { dialog = true },
+        expiredUpload = expiredUpload,
     )
 
     val editAt = editing
     if (editAt != null && editAt in points.indices) {
         CoordinateDialog(CORNER_LABELS[editAt], points[editAt], { editing = null }) {
             points = points.toMutableList().apply { this[editAt] = it }
+            if (recovery == null) draft.editPoints(points.coordinates())
             confirmed = false
             submitError = null
             editing = null
@@ -139,6 +168,7 @@ internal fun CourtScreen(
                     ) ?: AnalysisRequest(current, options, points.coordinates())
                     scope.launch {
                         try {
+                            if (recovery == null) draft.persist()
                             openTask(coordinator.submit(body, restartFrom = recovery?.taskId, draftId = draft.id).id)
                         } catch (cancelled: CancellationException) {
                             throw cancelled
@@ -164,7 +194,7 @@ internal fun CourtForm(
     loadingError: String?, submitError: String?, back: () -> Unit, reselect: () -> Unit, load: (Int?) -> Unit,
     onFrameInput: (String) -> Unit, onPoints: (List<Point>) -> Unit, resetView: () -> Unit,
     editPoint: (Int) -> Unit, confirm: () -> Unit, submit: () -> Unit,
-    initialNumbersExpanded: Boolean = false,
+    initialNumbersExpanded: Boolean = false, expiredUpload: Boolean = false,
 ) {
     val issue = courtIssue(points)
     val ready = !retrying && !submitting && current != null && image != null
@@ -182,8 +212,11 @@ internal fun CourtForm(
         }
         if (retrying) LinearProgressIndicator(Modifier.fillMaxWidth())
         loadingError?.let {
-            MessageCard(it, "重试此帧") { load(frame) }
-            if (!mock && frame != null) BbaOutlinedButton({ load(null) }) { Text("使用服务器推荐帧") }
+            if (expiredUpload) MessageCard(it, "重新选择录像", reselect)
+            else {
+                MessageCard(it, "重试此帧") { load(frame) }
+                if (!mock && frame != null) BbaOutlinedButton({ load(null) }) { Text("使用服务器推荐帧") }
+            }
         }
         if (current != null && image != null) {
             if (recovery != null && current.id != recovery.request.previewId) {

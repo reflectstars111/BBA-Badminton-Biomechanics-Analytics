@@ -28,6 +28,7 @@ internal data class LocalVideo(
 )
 
 internal suspend fun readLocalVideo(context: Context, uri: Uri): LocalVideo = withContext(Dispatchers.IO) {
+    source(context.contentResolver, uri).use { if (it.read() < 0) throw IOException("Video source is empty") }
     var name = uri.lastPathSegment?.substringAfterLast('/') ?: "录像"
     var bytes: Long? = null
     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
@@ -80,7 +81,7 @@ internal suspend fun uploadVideo(
     val resolver = context.contentResolver
     val job = currentCoroutineContext().job
     val known = resolver.openAssetFileDescriptor(video.uri, "r")?.use { it.length }?.takeIf { it >= 0 }
-    if ((known ?: video.bytes ?: 0) > cap) throw ApiFailure(413, null)
+    if ((known ?: video.bytes ?: 0) > cap) throw ApiFailure(413, null, "LOCAL_UPLOAD_CAP")
     var temporary: File? = null
     try {
         val size = known ?: run {
@@ -95,7 +96,7 @@ internal suspend fun uploadVideo(
                         val count = input.read(buffer)
                         if (count < 0) break
                         total += count
-                        if (total > cap) throw ApiFailure(413, null)
+                        if (total > cap) throw ApiFailure(413, null, "LOCAL_UPLOAD_CAP")
                         sink.write(buffer, 0, count)
                     }
                     total

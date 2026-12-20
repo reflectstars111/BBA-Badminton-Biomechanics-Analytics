@@ -22,11 +22,80 @@ import app.bba.replay.player.clockText
 import java.util.Locale
 import kotlinx.coroutines.*
 
-internal class AnalysisDraft {
-    val id: String = java.util.UUID.randomUUID().toString()
+internal class AnalysisDraft(record: DraftRecord? = null, private val recovery: AccountRecovery? = null) {
+    val id: String = record?.id ?: java.util.UUID.randomUUID().toString()
     var local by mutableStateOf<LocalVideo?>(null)
-    var upload by mutableStateOf<UploadInfo?>(null)
-    var options by mutableStateOf(CaptureOptions())
+    var upload by mutableStateOf(record?.upload)
+    var options by mutableStateOf(record?.options ?: CaptureOptions())
+    var touched by mutableStateOf(record != null)
+        private set
+    var selected by mutableStateOf(record?.selected == true)
+        private set
+    private var persistedUri = record?.localUri
+    var frame: Int? = record?.frame
+        private set
+    private var previewId = record?.previewId
+    private var reference = record?.reference
+
+    fun snapshot() = DraftRecord(id, options, selected, persistedUri, upload, frame, previewId, reference)
+
+    suspend fun restoreLocal(context: Context) {
+        if (local == null && selected && upload == null) local = recovery?.restoreLocal(context, snapshot())
+    }
+
+    suspend fun selectVideo(video: LocalVideo) = withContext(NonCancellable) {
+        val saved = recovery?.saveSelection(DraftRecord(id, options, selected = true), video.uri)
+        persistedUri = saved?.localUri
+        selected = true
+        local = video
+        upload = null
+        clearPreview(null)
+        touched = true
+    }
+
+    fun selectOptions(value: CaptureOptions) {
+        if (options == value) return
+        options = value
+        clearPreview(null)
+        save()
+    }
+
+    fun clearPreview(target: Int?) {
+        frame = target
+        previewId = null
+        reference = null
+    }
+
+    fun requireReselect() {
+        local = null
+        upload = null
+        selected = true
+        persistedUri = null
+        clearPreview(null)
+        save()
+    }
+
+    fun acceptPreview(preview: CourtPreview, coordinates: List<Double>) {
+        frame = preview.frame
+        previewId = preview.id
+        reference = coordinates.toList()
+        save()
+    }
+
+    fun editPoints(coordinates: List<Double>) {
+        reference = coordinates.toList()
+        save(debounceMs = 150)
+    }
+
+    fun save(debounceMs: Long = 0) {
+        touched = true
+        recovery?.draft?.saveAsync(snapshot(), debounceMs)
+    }
+
+    suspend fun persist() {
+        touched = true
+        recovery?.draft?.save(snapshot())
+    }
 }
 
 internal const val DEFAULT_UPLOAD_CAP = 2L * 1024 * 1024 * 1024
@@ -43,6 +112,8 @@ internal fun ImportScreen(
     health: Health?,
     back: () -> Unit,
     next: () -> Unit,
+    healthStatus: HealthStatus = HealthStatus.CURRENT,
+    refreshHealth: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -54,6 +125,15 @@ internal fun ImportScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
+    LaunchedEffect(draft.id) {
+        if (draft.selected && draft.local == null && draft.upload == null) {
+            selecting = true
+            try {
+                draft.restoreLocal(context)
+                if (draft.local == null) error = "原录像读取权限已失效，请重新选择；已保留素材类型和机位。"
+            } finally { selecting = false }
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             readJob?.cancel()
@@ -63,8 +143,7 @@ internal fun ImportScreen(
                 error = null
                 try {
                     val video = readLocalVideo(context, uri)
-                    draft.local = video
-                    draft.upload = null
+                    draft.selectVideo(video)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -103,11 +182,13 @@ internal fun ImportScreen(
                     }
                 }
                 draft.upload = result
+                withContext(NonCancellable) { draft.persist() }
                 next()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (problem: Exception) {
-                error = failureText(problem) + if (mock) "" else " 如已传完，服务器可能已经收到视频。"
+                error = if (problem is ApiFailure && problem.code == "LOCAL_UPLOAD_CAP") uploadLimitExceeded(health)
+                    else failureText(problem) + if (mock) "" else " 如已传完，服务器可能已经收到视频。"
             } finally {
                 uploading = false
                 transfer = null
@@ -127,10 +208,10 @@ internal fun ImportScreen(
                 mock || draft.upload != null -> begin()
                 local == null -> Unit
                 !supportedVideo(local.name) -> error = "请选择 MP4、MOV、MKV 或 AVI 视频。"
-                (local.bytes ?: 0L) > cap -> error = "视频超过服务上传大小限制。"
+                (local.bytes ?: 0L) > cap -> error = uploadLimitExceeded(health)
                 else -> confirm = true
             }
-        })
+        }, healthStatus = healthStatus, refreshHealth = refreshHealth)
 
     if (confirm) {
         val metered = context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
@@ -150,9 +231,9 @@ internal fun ImportForm(
     draft: AnalysisDraft, mock: Boolean, host: String?, health: Health?,
     selecting: Boolean, uploading: Boolean, transfer: Transfer?, error: String?, playing: Boolean,
     back: () -> Unit, pick: () -> Unit, togglePreview: () -> Unit, cancelUpload: () -> Unit, continueUpload: () -> Unit,
+    healthStatus: HealthStatus = HealthStatus.CURRENT, refreshHealth: () -> Unit = {},
 ) {
     val local = draft.local
-    val cap = health?.maxBytes ?: DEFAULT_UPLOAD_CAP
     FlowPage("新建分析", mock, back) {
         Text(if (uploading) "正在准备分析素材" else "选择比赛录像", style = MaterialTheme.typography.headlineSmall)
         if (mock) Text("模拟分析使用固定演示素材；所选录像仅在本机预览。", color = Muted)
@@ -188,23 +269,24 @@ internal fun ImportForm(
             Text("素材类型", style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 InputKind.entries.forEach { kind ->
-                    FilterChip(draft.options.input == kind, { draft.options = draft.options.copy(input = kind) },
+                    FilterChip(draft.options.input == kind, { draft.selectOptions(draft.options.copy(input = kind)) },
                         label = { Text(kind.label) })
                 }
             }
             Text("拍摄机位", style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ViewKind.entries.forEach { kind ->
-                    FilterChip(draft.options.view == kind, { draft.options = draft.options.copy(view = kind) },
+                    FilterChip(draft.options.view == kind, { draft.selectOptions(draft.options.copy(view = kind)) },
                         label = { Text(kind.label) })
                 }
             }
         }
         if (!mock) {
-            val retention = health?.retentionDays ?: draft.upload?.retentionDays
-            Text("视频将上传至 $host，用于转码、球场标定和比赛分析。"
-                + if (retention == null) " 保留期限以服务端为准。" else " 服务保留约 $retention 天。", color = Muted)
-            Text("上传上限 ${formatBytes(cap)}。仅上传你有权处理的录像。", color = Muted)
+            Text("视频将上传至 $host，用于转码、球场标定和比赛分析。仅上传你有权处理的录像。", color = Muted)
+            Text(uploadLimitText(health, healthStatus, draft.upload?.retentionDays), color = Muted)
+            if (healthStatus != HealthStatus.CURRENT || health == null) {
+                TextButton(refreshHealth, enabled = healthStatus != HealthStatus.FETCHING && !uploading) { Text("刷新服务限制") }
+            }
         }
         error?.let { MessageCard(it) }
         if (uploading) {
@@ -244,6 +326,22 @@ internal fun ImportForm(
         }
     }
 }
+
+internal fun uploadLimitText(health: Health?, status: HealthStatus, uploadRetention: Int? = null): String {
+    val details = if (health == null) "暂未获取服务器上传上限。" +
+        (uploadRetention?.let { " 本次上传返回保留约 $it 天。" } ?: " 暂未获取服务保留期限。")
+    else "上传上限 ${formatBytes(health.maxBytes)}，服务保留约 ${health.retentionDays} 天。"
+    val note = when (status) {
+        HealthStatus.FETCHING -> if (health == null) "正在获取服务限制。" else "正在刷新，显示上次已知值。"
+        HealthStatus.FAILED -> if (health == null) "获取失败，可手动刷新。" else "刷新失败，显示上次已知值。"
+        HealthStatus.CURRENT -> ""
+    }
+    return listOf(details, note).filter(String::isNotBlank).joinToString("\n")
+}
+
+private fun uploadLimitExceeded(health: Health?) = if (health == null)
+    "视频超过本地保护上限 ${formatBytes(DEFAULT_UPLOAD_CAP)}，服务器上传上限尚未获取。"
+    else "视频超过已知服务器上传上限 ${formatBytes(health.maxBytes)}。"
 
 internal fun formatBytes(bytes: Long): String = when {
     bytes < 1024 -> "$bytes B"

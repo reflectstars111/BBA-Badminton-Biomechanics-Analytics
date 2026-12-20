@@ -40,6 +40,7 @@ internal fun FlowPage(title: String, mock: Boolean, back: () -> Unit, content: @
 internal fun TaskHistory(
     repository: WorkflowRepository,
     coordinator: SubmissionCoordinator,
+    onLatest: (TaskSubmission?) -> Unit = {},
     open: (String) -> Unit,
 ) {
     var tasks by remember { mutableStateOf(emptyList<AnalysisTask>()) }
@@ -48,6 +49,7 @@ internal fun TaskHistory(
     var loading by remember { mutableStateOf(false) }
     var resuming by remember { mutableStateOf(false) }
     var issue by remember { mutableStateOf<String?>(null) }
+    var conflictToAbandon by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     suspend fun refresh(first: Boolean) {
@@ -55,7 +57,7 @@ internal fun TaskHistory(
         loading = true
         issue = null
         try {
-            if (first) latest = coordinator.latest()
+            if (first) { latest = coordinator.latest(); onLatest(latest) }
             val page = repository.history(if (first) null else cursor)
             tasks = (if (first) page.items else tasks + page.items).distinctBy(AnalysisTask::id)
             cursor = page.cursor
@@ -79,33 +81,58 @@ internal fun TaskHistory(
                 try {
                     val task = coordinator.resume()
                     latest = coordinator.latest()
+                    onLatest(latest)
                     if (task != null) open(task.id)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
                     latest = coordinator.latest()
+                    onLatest(latest)
                     issue = failureText(error)
                 } finally {
                     resuming = false
                 }
             }
-        })
+        }, abandonConflict = { conflictToAbandon = latest?.takeIf { it.conflict && it.analysisId == null }?.key })
+    conflictToAbandon?.let { key ->
+        AlertDialog(onDismissRequest = { conflictToAbandon = null }, title = { Text("放弃冲突的提交记录？") },
+            text = { Text("请先核对比赛历史。确认放弃只清除这条冲突的本机记录，不会修改服务器任务。") },
+            confirmButton = { TextButton({
+                conflictToAbandon = null
+                resuming = true
+                scope.launch {
+                    try {
+                        if (!coordinator.abandonConflict(key)) issue = "提交记录已变化，请重新核对历史。"
+                        else issue = null
+                        latest = coordinator.latest()
+                        onLatest(latest)
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (error: Exception) { issue = failureText(error) }
+                    finally { resuming = false }
+                }
+            }) { Text("已核对，确认放弃") } },
+            dismissButton = { TextButton({ conflictToAbandon = null }) { Text("取消") } })
+    }
 }
 
 @Composable
 internal fun TaskHistoryContent(
     tasks: List<AnalysisTask>, cursor: String?, latest: TaskSubmission?, loading: Boolean, resuming: Boolean,
     issue: String?, open: (String) -> Unit, refresh: () -> Unit, more: () -> Unit, resume: () -> Unit,
+    abandonConflict: () -> Unit = {},
 ) {
     Row {
         Text("比赛历史", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
         TextButton(refresh, enabled = !loading && !resuming) { Text("刷新历史") }
     }
     latest?.let { saved ->
-        if (saved.analysisId == null || tasks.none { it.id == saved.analysisId }) {
+        if (saved.conflict && saved.analysisId == null) {
+            MessageCard("待确认提交发生幂等冲突。请刷新并核对历史任务，再决定是否放弃本机冲突记录。")
+            BbaOutlinedButton(abandonConflict, enabled = !loading && !resuming) { Text("放弃冲突记录") }
+        } else if (saved.analysisId == null || tasks.none { it.id == saved.analysisId }) {
             Button(
                 { saved.analysisId?.let(open) ?: resume() },
-                enabled = !resuming, modifier = Modifier.fillMaxWidth(),
+                enabled = !resuming && !loading, modifier = Modifier.fillMaxWidth(),
             ) { Text(if (saved.analysisId == null) "恢复未确认的提交" else "查看最近任务") }
         }
     }
@@ -153,9 +180,11 @@ internal fun TaskDetailScreen(
     var retryError by remember(id) { mutableStateOf<String?>(null) }
     var creating by remember(id) { mutableStateOf(false) }
     var parameters by remember(id) { mutableStateOf<AnalysisRequest?>(null) }
+    var pollBlocked by remember(id, request) { mutableStateOf(false) }
 
     LaunchedEffect(id, request, owner, creating) {
         if (!creating) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            if (pollBlocked) return@repeatOnLifecycle
             var delayMs = 2000L
             while (true) {
                 val received = try {
@@ -168,7 +197,7 @@ internal fun TaskDetailScreen(
                     throw cancelled
                 } catch (error: Exception) {
                     issue = failureText(error)
-                    if (!shouldPollAfterFailure(error)) break
+                    if (!shouldPollAfterFailure(error)) { pollBlocked = true; break }
                     val wait = (error as? ApiFailure)?.retryAfterSeconds
                         ?.coerceIn(1, 300)?.times(1000) ?: delayMs
                     delay(wait)
@@ -226,17 +255,17 @@ internal fun TaskDetailContent(
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     TaskStatusLabel(state.status)
-                    state.stage?.let { Text(stageLabel(it), style = MaterialTheme.typography.titleLarge) }
+                    activeStageLabel(state)?.let { Text(it, style = MaterialTheme.typography.titleLarge) }
                     val percent = state.progress?.takeIf { it.isFinite() && it in 0.0..100.0 }
-                    if (percent != null) {
+                    if (state.active && percent != null) {
                         Text("${percent.toInt()}%", style = MaterialTheme.typography.headlineLarge,
                             fontWeight = FontWeight.SemiBold, color = CourtGreen)
                         LinearProgressIndicator({ (percent / 100).toFloat() }, Modifier.fillMaxWidth())
                     } else if (state.active) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
-                        Text("进度待服务端更新", color = Muted)
+                        if (state.status == "running") Text("进度待服务端更新", color = Muted)
                     }
-                    if (state.active) {
+                    if (state.status == "running") {
                         Text(state.etaSeconds?.takeIf { it >= 0 }?.let {
                             if (it >= 60) "预计剩余 ${it / 60} 分 ${it % 60} 秒" else "预计剩余 $it 秒"
                         } ?: "剩余时间正在估算", color = Muted)
@@ -270,7 +299,7 @@ internal fun TaskDetailContent(
 }
 
 internal fun shouldPollAfterFailure(error: Exception): Boolean = when (error) {
-    is ApiFailure -> error.status == 429 || error.status >= 500
+    is ApiFailure -> error.retryable != false && (error.status == 429 || error.status >= 500)
     is ProtocolFailure -> false
     is java.io.IOException -> true
     else -> false
@@ -307,14 +336,27 @@ internal fun taskStatus(status: String): String = when (status) {
     else -> "等待状态更新"
 }
 
-private fun stageLabel(stage: String): String = when (stage) {
+internal fun activeStageLabel(task: AnalysisTask): String? = when (task.status) {
+    "queued" -> "等待服务器调度"
+    "running" -> stageLabel(task.stage)
+    else -> null
+}
+
+internal fun stageLabel(stage: String?): String = when (stage) {
     "upload", "transcode" -> "准备视频"
-    "court", "calibration", "court_calibration" -> "球场标定"
-    "segments", "segment", "rally_segmentation" -> "识别回合"
+    "main_view" -> "识别比赛主视角"
+    "court", "calibration", "court_calibration" -> "标定球场"
+    "segments", "segment", "rally_segmentation" -> "切分回合"
     "pose", "player", "player_tracking" -> "追踪球员"
     "shuttle", "shuttle_tracking" -> "追踪羽毛球"
+    "trajectory_smoothing" -> "平滑运动轨迹"
+    "visualization" -> "绘制分析图表"
+    "tactical_analysis" -> "分析战术"
+    "biomechanics_analysis" -> "分析击球动作"
+    "shuttle_reconstruction_3d" -> "重建羽毛球三维轨迹"
+    "demo_rendering" -> "生成分析视频"
     "report", "coach" -> "生成分析报告"
-    else -> "正在处理（$stage）"
+    else -> "正在处理比赛"
 }
 
 private val DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")

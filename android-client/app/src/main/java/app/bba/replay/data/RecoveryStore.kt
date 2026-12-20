@@ -23,8 +23,10 @@ internal data class ReportResume(
     val analysisMs: Long,
     val tab: Int,
     val side: String? = null,
+    val scope: String? = null,
 ) {
-    fun matches(report: ReplayReport) = taskId == report.id && revision == report.revision && report.sourceUrl.isNotBlank()
+    fun matches(report: ReplayReport) = taskId == report.id && revision == report.revision &&
+        (scope == null || scope == report.scope) && report.sourceUrl.isNotBlank()
 
     fun forReport(report: ReplayReport): ReportResume? = takeIf { matches(report) }?.copy(
         track = track.takeIf { report.analysisVideoUrl?.isNotBlank() == true } ?: VideoTrack.SOURCE,

@@ -69,6 +69,8 @@ fun failureText(error: Exception): String {
             403 -> "当前账号无法访问此内容。"
             404, 410 -> "资源不可用，可能已过期。"
             409 -> when (error.code) {
+                "REVISION_CONFLICT" -> "复核记录已更新，请重新核对报告。"
+                "REPORT_UNAVAILABLE" -> "当前任务没有可用报告。"
                 "IDEMPOTENCY_CONFLICT" -> "已有提交与当前参数冲突，请先核对历史任务。"
                 "PREVIEW_LIMIT" -> "可保存的代表帧已达上限，请使用已生成的帧。"
                 else -> "当前任务没有可用报告或资源状态已变化。"
@@ -77,6 +79,7 @@ fun failureText(error: Exception): String {
             413 -> "视频超过上传大小限制。"
             415 -> "服务不支持此视频格式。"
             422 -> when (error.code) {
+                "INVALID_ACTION" -> "服务端拒绝复核，请核对回合、帧号和操作内容。"
                 "INVALID_COURT" -> "服务器未能确认四角，请调整外边线。"
                 "PREVIEW_MISMATCH", "BAD_FRAME" -> "代表帧已失效，请重新获取。"
                 "INVALID_VIDEO" -> "服务器无法解码该视频，或素材超过允许的时长、尺寸或帧率。"

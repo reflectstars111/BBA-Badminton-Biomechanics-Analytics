@@ -25,25 +25,45 @@ import app.bba.replay.player.*
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
+internal data class RallyReviewContext(
+    val panel: Int = 0, val rallyId: String? = null, val side: String? = null,
+    val turnSide: String? = null, val opener: String? = null, val outcome: TurnOutcome? = null,
+) {
+    fun forReport(report: ReplayReport): RallyReviewContext {
+        val sides = report.availableSides()
+        val turns = if (report.canReviewOpposition()) report.turnEvidence() else emptyList()
+        return copy(panel = if (panel == 1 && report.canReviewOpposition()) 1 else 0,
+            rallyId = rallyId?.takeIf { id -> report.rallies.any { it.id == id } },
+            side = side?.takeIf { it in sides }, turnSide = turnSide?.takeIf { it in sides },
+            opener = opener?.takeIf { label -> turns.any { it.opener == label } },
+            outcome = outcome?.takeIf { result -> turns.any { it.outcome == result } })
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: ReplayControls,
-    mediaClient: OkHttpClient, initialPanel: Int = 0, initialItem: Int = 0) {
-    var panel by rememberSaveable { mutableIntStateOf(initialPanel) }
-    var selectedRally by rememberSaveable { mutableStateOf<String?>(null) }
-    var sideFilter by rememberSaveable { mutableStateOf<String?>(null) }
-    var turnSide by rememberSaveable { mutableStateOf<String?>(null) }
-    var opener by rememberSaveable { mutableStateOf<String?>(null) }
-    var outcome by rememberSaveable { mutableStateOf<TurnOutcome?>(null) }
+    mediaClient: OkHttpClient, initialPanel: Int = 0, initialItem: Int = 0,
+    initialContext: RallyReviewContext? = null, onContext: (RallyReviewContext) -> Unit = {},
+    reviewPreview: Boolean = false, reviewAction: ((ReviewOp, String?, Long?) -> Unit)? = null) {
+    var panel by rememberSaveable { mutableIntStateOf(initialContext?.panel ?: initialPanel) }
+    var selectedRally by rememberSaveable { mutableStateOf(initialContext?.rallyId) }
+    var sideFilter by rememberSaveable { mutableStateOf(initialContext?.side) }
+    var turnSide by rememberSaveable { mutableStateOf(initialContext?.turnSide) }
+    var opener by rememberSaveable { mutableStateOf(initialContext?.opener) }
+    var outcome by rememberSaveable { mutableStateOf(initialContext?.outcome) }
     var openWindow by rememberSaveable { mutableStateOf<String?>(null) }
     var chart by remember(report.id, report.revision) { mutableStateOf<ReportChart?>(null) }
     val rallyCharts = remember(report) { report.visibleCharts().filter { it.rallyId != null }.groupBy(ReportChart::rallyId) }
 
-    val rallyList = rememberLazyListState(initialFirstVisibleItemIndex = initialItem.takeIf { initialPanel == 0 } ?: 0)
+    val initialRallyIndex = initialContext?.rallyId?.let { id -> rallies.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.plus(1) }
+    val rallyList = rememberLazyListState(initialFirstVisibleItemIndex = initialRallyIndex ?: initialItem.takeIf { initialPanel == 0 } ?: 0)
     val turnList = rememberLazyListState(initialFirstVisibleItemIndex = initialItem.takeIf { initialPanel == 1 } ?: 0)
     val opposition = remember(report) { report.canReviewOpposition() }
     val showPressure = remember(report) { report.hasOppositionData() }
     val selectedSide = sideFilter.takeIf { it in report.availableSides() }
+    fun context() = RallyReviewContext(panel, selectedRally, sideFilter, turnSide, opener, outcome)
+    LaunchedEffect(panel, selectedRally, sideFilter, turnSide, opener, outcome) { onContext(context()) }
     LaunchedEffect(opposition) { if (!opposition) panel = 0 }
     Column(Modifier.fillMaxSize()) {
         if (opposition) SecondaryTabRow(selectedTabIndex = panel) {
@@ -66,7 +86,9 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
             val highlighted by remember(timelines, session) {
                 derivedStateOf { playing?.let { currentEvent(timelines[it.id].orEmpty(), it.id, session.position) } }
             }
-            val opened = playing?.id ?: selectedRally
+            val selectedCannotSeek = rallies.firstOrNull { it.id == selectedRally }?.let { !session.canSeekSource(it.startMs) } == true
+            val opened = if (session.failed || session.controlsLocked || selectedCannotSeek) selectedRally ?: playing?.id
+                else playing?.id ?: selectedRally
             val list = rallyList
             val scope = rememberCoroutineScope()
             LaunchedEffect(playing?.id) {
@@ -79,6 +101,8 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
 
             LazyColumn(state = list, contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item("rally-header") {
+                    if (reviewPreview) Text("复核预览 · 不保存", color = CourtGreen, style = MaterialTheme.typography.labelLarge)
+                    if (reviewAction != null) TextButton({ reviewAction(ReviewOp.UNDO, null, null) }) { Text("撤销上次复核") }
                     Text(when {
                         session.track != VideoTrack.SOURCE -> "当前播放分析成片 · 点选回合可定位原片"
                         playing == null -> "回合间隔"
@@ -102,10 +126,12 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
                                 Spacer(Modifier.weight(1f))
                                 TextButton({
                                     selectedRally = rally.id
-                                    session.seekSource(rally.startMs)
+                                    if (session.canSeekSource(rally.startMs)) session.seekSource(rally.startMs)
                                     scope.launch { list.animateScrollToItem(index + 1) }
-                                }, enabled = rally.endMs() != null && session.canSeekSource(rally.startMs),
-                                    contentPadding = PaddingValues(horizontal = 4.dp)) { Text("定位回合") }
+                                }, enabled = rally.endMs() != null,
+                                    contentPadding = PaddingValues(horizontal = 4.dp)) {
+                                    Text(if (session.canSeekSource(rally.startMs)) "定位回合" else "展开回合")
+                                }
                             }
                             Text("${clockText(rally.startMs.coerceAtLeast(0))} – ${rally.endMs()?.let(::clockText) ?: "缺失"}",
                                 style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
@@ -123,10 +149,27 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
                             if (opened == rally.id) {
                                 val events = timelines[rally.id].orEmpty()
                                 val displayed = events.withIndex().filter { selectedSide == null || it.value.shot.side == selectedSide }
+                                if (reviewAction != null) {
+                                    if (report.canAddShot(rally.id)) TextButton({
+                                        selectedRally = rally.id; onContext(context()); session.pause()
+                                        reviewAction(ReviewOp.ADD, rally.id, null)
+                                    }) { Text("补拍") }
+                                    else Text("本回合缺少可靠的原始事件或帧信息，部分复核操作不可用。", color = Muted,
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
                                 if (displayed.isEmpty()) Text("当前筛选暂无可回看的拍次。", color = Muted)
                                 displayed.forEach { (number, timed) ->
+                                    val frame = timed.shot.frame
+                                    val editable = frame != null && report.reviewShot(rally.id, frame) == timed.shot
                                     ShotRow("第 ${number + 1} 拍", timed.shot, timed.ms, timed == highlighted,
-                                        session.canSeekSource(timed.ms), showPressure = showPressure, onSeek = { session.seekSource(timed.ms) })
+                                        session.canSeekSource(timed.ms), showPressure = showPressure,
+                                        review = if (reviewAction != null && editable) {
+                                            { selectedRally = rally.id; onContext(context());
+                                                if (session.canSeekSource(timed.ms)) session.seekSource(timed.ms)
+                                                session.pause()
+                                                reviewAction(ReviewOp.CONFIRM, rally.id, frame) }
+                                        } else null,
+                                        onSeek = { session.seekSource(timed.ms) })
                                 }
                                 RallyMotion(rally, report.availableSides(), selectedSide)
                             }
@@ -390,7 +433,7 @@ internal fun evidencePlaybackLabel(index: Int, count: Int): String = when (count
 @Composable
 private fun ShotRow(
     title: String, shot: Shot, at: Long, active: Boolean, enabled: Boolean, tag: String? = null,
-    showPressure: Boolean = true, onSeek: () -> Unit,
+    showPressure: Boolean = true, review: (() -> Unit)? = null, onSeek: () -> Unit,
 ) {
     var details by rememberSaveable(shot.frame, at) { mutableStateOf(false) }
     val angles = shot.angles.orEmpty()
@@ -420,6 +463,11 @@ private fun ShotRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = if (attention) ColorPressure else MaterialTheme.colorScheme.onSurface)
             }
+        }
+    }
+    review?.let { action ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(action, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("复核") }
         }
     }
     if (angles.isNotEmpty()) {

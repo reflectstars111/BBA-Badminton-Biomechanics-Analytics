@@ -37,6 +37,8 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.ui.PlayerView
 import app.bba.replay.R
 import app.bba.replay.data.VideoTimeline
@@ -76,6 +78,8 @@ internal interface ReplayControls {
     val speed: Float
     val audio: PlaybackAudio get() = PlaybackAudio.UNKNOWN
     val muted: Boolean get() = false
+    val controlsLocked: Boolean get() = false
+    fun canSelectTrack(target: VideoTrack): Boolean = !controlsLocked && (target == VideoTrack.SOURCE || hasAnalysis)
     fun currentSourcePosition(): Long = sourcePosition
     fun toggleMute() = Unit
     fun diagnosticsSnapshot(): PlaybackDiagnosticsSnapshot? = null
@@ -92,11 +96,14 @@ internal interface ReplayControls {
 
 internal class ReplaySession(
     val player: ExoPlayer,
-    private val sourceUrl: String,
-    private val analysisUrl: String?,
+    sourceUrl: String,
+    analysisUrl: String?,
     restored: ReplayBookmark,
     private val timeline: () -> VideoTimeline? = { null },
 ) : ReplayControls {
+    private var media by mutableStateOf(MediaAddresses(sourceUrl, analysisUrl))
+    private val blocked = mutableStateMapOf<String, MediaFailure>()
+    private val refreshed = mutableStateMapOf<String, Boolean>()
     override var track by mutableStateOf(restored.track.takeIf { analysisUrl != null } ?: VideoTrack.SOURCE)
         private set
     override var sourceDuration by mutableStateOf<Long?>(null)
@@ -106,10 +113,10 @@ internal class ReplaySession(
     override val sourcePosition: Long get() = if (track == VideoTrack.SOURCE) position
         else timeline().mapTime(false, position).sourceMs ?: sourceBookmark
     override fun currentSourcePosition(): Long {
-        val current = boundedPlaybackPosition(player.currentPosition, player.duration)
+        val current = observedPosition()
         return if (track == VideoTrack.SOURCE) current else timeline().mapTime(false, current).sourceMs ?: sourceBookmark
     }
-    override val hasAnalysis: Boolean get() = analysisUrl != null
+    override val hasAnalysis: Boolean get() = media.analysis != null
     override var position by mutableLongStateOf(0L)
         private set
     override var duration by mutableLongStateOf(C.TIME_UNSET)
@@ -122,10 +129,13 @@ internal class ReplaySession(
         private set
     var videoRendered by mutableStateOf(false)
         private set
-    override var failed by mutableStateOf(false)
+    var failure by mutableStateOf<MediaFailure?>(null)
         private set
-    var unavailableMedia by mutableStateOf(false)
+    override val failed: Boolean get() = failure != null
+    override var controlsLocked by mutableStateOf(false)
         private set
+    val currentAddress: String get() = requireNotNull(media.address(track))
+    val recoveryExhausted: Boolean get() = refreshed[currentAddress] == true
     override var speed by mutableFloatStateOf(restored.speed)
         private set
     override var audio by mutableStateOf(PlaybackAudio.UNKNOWN)
@@ -178,10 +188,15 @@ internal class ReplaySession(
         }
         override fun onPlayerError(error: PlaybackException) {
             stopAt = null
-            failed = true
-            unavailableMedia = generateSequence<Throwable>(error) { it.cause }
-                .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
-                .any { it.responseCode in setOf(403, 404, 410) }
+            val known = boundedPlaybackPosition(player.currentPosition, player.duration)
+            if (player.duration >= 0 || known > 0) position = known
+            val reason = mediaFailure(httpStatus(error))
+            failure = reason
+            if (reason != MediaFailure.TEMPORARY) blocked[currentAddress] = reason
+            player.pause()
+            isPlaying = false
+            hasPlaybackIntent = false
+            buffering = false
             diagnostics?.interrupted()
         }
     }
@@ -191,14 +206,15 @@ internal class ReplaySession(
     override fun diagnosticsSnapshot() = diagnostics?.snapshot(audio)
 
     override fun toggleMute() {
-        if (audio != PlaybackAudio.AVAILABLE) return
+        if (audio != PlaybackAudio.AVAILABLE || controlsLocked) return
         muted = !muted
         player.volume = if (muted) 0f else 1f
     }
 
     fun sync() {
+        if (failed) return
         duration = player.duration
-        position = boundedPlaybackPosition(player.currentPosition, duration)
+        position = observedPosition()
         if (track == VideoTrack.SOURCE && duration > 0) sourceDuration = duration
         buffering = player.playbackState == Player.STATE_BUFFERING
         isPlaying = player.isPlaying
@@ -220,6 +236,7 @@ internal class ReplaySession(
     }
 
     override fun seekPaused(target: Long) {
+        if (failed || controlsLocked) return
         initialStartCheck = null
         val bounded = boundedPlaybackPosition(target, player.duration)
         pause()
@@ -238,14 +255,13 @@ internal class ReplaySession(
     }
 
     override fun selectTrack(target: VideoTrack) {
-        if (track == target || (target == VideoTrack.ANALYSIS && analysisUrl == null)) return
+        if (track == target || !canSelectTrack(target)) return
         val mapping = timeline()
         if (mapping?.status != "verified") {
             selectTrackIndependently(target)
             return
         }
-        val mapped = mapping.mapTime(track == VideoTrack.SOURCE,
-            boundedPlaybackPosition(player.currentPosition, player.duration))
+        val mapped = mapping.mapTime(track == VideoTrack.SOURCE, observedPosition())
         val time = if (target == VideoTrack.SOURCE) mapped.sourceMs else mapped.analysisMs
         if (!mapped.mapped || time == null) return
         saveCurrentTrack()
@@ -253,7 +269,7 @@ internal class ReplaySession(
     }
 
     override fun selectTrackIndependently(target: VideoTrack) {
-        if (track == target || (target == VideoTrack.ANALYSIS && analysisUrl == null)) return
+        if (track == target || !canSelectTrack(target)) return
         saveCurrentTrack()
         selectMedia(target, if (target == VideoTrack.SOURCE) sourceBookmark else analysisBookmark)
     }
@@ -280,21 +296,32 @@ internal class ReplaySession(
     }
 
     override fun canSeekSource(target: Long): Boolean =
-        target >= 0 && (sourceDuration?.let { target < it } ?: true) &&
+        !controlsLocked && media.source !in blocked && target >= 0 && (sourceDuration?.let { target < it } ?: true) &&
             (track != VideoTrack.SOURCE || !failed)
+
+    override fun canSelectTrack(target: VideoTrack): Boolean = !controlsLocked &&
+        media.address(target)?.let { it !in blocked } == true
+
+    fun lockControls(value: Boolean) {
+        if (value) pause()
+        controlsLocked = value
+    }
 
     fun bookmark(): ReplayBookmark {
         saveCurrentTrack()
         return ReplayBookmark(track, sourceBookmark, analysisBookmark, speed, muted)
     }
 
+    private fun observedPosition(): Long = if (failed) position else
+        initialStartCheck?.takeIf { player.duration < 0 } ?: boundedPlaybackPosition(player.currentPosition, player.duration)
+
     private fun saveCurrentTrack() {
-        val current = boundedPlaybackPosition(player.currentPosition, player.duration)
+        val current = observedPosition()
         if (track == VideoTrack.SOURCE) sourceBookmark = current else analysisBookmark = current
     }
 
     private fun selectMedia(target: VideoTrack, start: Long) {
-        val url = if (target == VideoTrack.SOURCE) sourceUrl else requireNotNull(analysisUrl)
+        val url = requireNotNull(media.address(target))
         pause()
         initialStartCheck = null
         track = target
@@ -303,8 +330,7 @@ internal class ReplaySession(
         audio = PlaybackAudio.UNKNOWN
         lastExactSeek = null
         videoRendered = false
-        failed = false
-        unavailableMedia = false
+        failure = null
         buffering = true
         diagnostics?.beginTrack()
         player.setMediaItem(MediaItem.fromUri(url), start)
@@ -314,6 +340,7 @@ internal class ReplaySession(
     }
 
     override fun togglePlayback() {
+        if (controlsLocked || failed) return
         if (hasPlaybackIntent) {
             pause()
         } else {
@@ -328,17 +355,61 @@ internal class ReplaySession(
     }
 
     override fun changeSpeed(value: Float) {
+        if (controlsLocked) return
         speed = value
         player.setPlaybackSpeed(speed)
     }
 
     fun retry() {
-        if (unavailableMedia) return
-        failed = false
+        if (failure != MediaFailure.TEMPORARY || controlsLocked) return
+        val at = position
+        failure = null
         pause()
+        if (player.currentPosition != at) player.seekTo(boundedPlaybackPosition(at, player.duration))
         diagnostics?.beginTrack()
         player.prepare()
         diagnostics?.state(player.playbackState)
+    }
+
+    fun updateMedia(next: MediaAddresses, saved: ReplayBookmark, retainPosition: Boolean,
+        refreshedAddress: String? = null, pauseAfterUpdate: Boolean = true) {
+        if (refreshedAddress != null) refreshed[refreshedAddress] = true
+        val previous = media
+        val previousAddress = currentAddress
+        val plan = planMediaUpdate(previous, next, track, saved, retainPosition, blocked.keys)
+        val bookmark = plan.bookmark
+        if (pauseAfterUpdate || plan.prepare || plan.unavailable) pause()
+        if (previous.source != next.source) sourceDuration = null
+        media = next
+        sourceBookmark = bookmark.sourceMs
+        analysisBookmark = bookmark.analysisMs
+        speed = bookmark.speed
+        muted = bookmark.muted
+        val at = if (bookmark.track == VideoTrack.SOURCE) bookmark.sourceMs else bookmark.analysisMs
+        if (plan.unavailable) {
+            val changed = previousAddress != plan.address || track != bookmark.track
+            track = bookmark.track
+            failure = blocked.getValue(plan.address)
+            initialStartCheck = null
+            if (changed) {
+                player.stop()
+                player.clearMediaItems()
+                duration = C.TIME_UNSET
+            }
+            position = at
+            buffering = false
+        } else if (plan.prepare) {
+            selectMedia(bookmark.track, at)
+            player.setPlaybackSpeed(speed)
+            player.volume = if (muted) 0f else 1f
+        } else if (!failed && pauseAfterUpdate) {
+            val bounded = boundedPlaybackPosition(at, player.duration)
+            if (player.currentPosition != bounded) {
+                diagnostics?.seekRequested()
+                player.seekTo(bounded)
+                sync()
+            }
+        }
     }
 }
 
@@ -351,6 +422,7 @@ internal fun rememberReplaySession(
     restored: ReplayBookmark,
     localDemo: Boolean = false,
     timeline: VideoTimeline? = null,
+    sessionKey: String = sourceUrl,
     onSave: (ReplayBookmark) -> Unit,
 ): ReplaySession {
     val context = LocalContext.current.applicationContext
@@ -358,7 +430,7 @@ internal fun rememberReplaySession(
     val save by rememberUpdatedState(onSave)
     val currentTimeline by rememberUpdatedState(timeline)
     require(!localDemo || (BuildConfig.DEBUG && sourceUrl == "asset:///report-demo/demo.mp4" && analysisUrl == null))
-    val session = remember(context, sourceUrl, analysisUrl, client, localDemo) {
+    val session = remember(context, sessionKey, client, localDemo) {
         ReplaySession(createPlayer(context, client, localDemo), sourceUrl, analysisUrl, restored) { currentTimeline }
     }
 
@@ -415,15 +487,23 @@ private fun createPlayer(context: Context, client: OkHttpClient, localDemo: Bool
     val network = OkHttpDataSource.Factory(client)
     val source = if (localDemo) DefaultDataSource.Factory(context, network) else network
     return ExoPlayer.Builder(context)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(source))
+        .setMediaSourceFactory(DefaultMediaSourceFactory(source).setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy() {
+            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+                if (mediaFailure(httpStatus(loadErrorInfo.exception)) != MediaFailure.TEMPORARY) C.TIME_UNSET
+                else super.getRetryDelayMsFor(loadErrorInfo)
+        }))
         .setAudioAttributes(movieAudioAttributes(), true)
         .build()
         .apply { setSeekParameters(SeekParameters.EXACT) }
 }
 
+private fun httpStatus(error: Throwable): Int? = generateSequence(error) { it.cause }
+    .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+
 @OptIn(UnstableApi::class)
 @Composable
-internal fun ReplayVideoSurface(session: ReplaySession) {
+internal fun ReplayVideoSurface(session: ReplaySession, refreshing: Boolean = false,
+    refreshReport: (() -> Unit)? = null, back: () -> Unit = {}, refreshError: String? = null) {
     AndroidView(
         factory = { context ->
             (LayoutInflater.from(context).inflate(R.layout.replay_surface, null) as PlayerView).apply {
@@ -439,9 +519,21 @@ internal fun ReplayVideoSurface(session: ReplaySession) {
         update = { if (it.player !== session.player) it.player = session.player },
     )
     when {
-        session.unavailableMedia -> Text("视频资源不可访问或已过期，请返回比赛历史后重新打开报告。",
-            Modifier.padding(16.dp), color = ComposeColor.White)
-        session.failed -> Button(session::retry) { Text("视频无法播放，重试") }
+        session.failed -> Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            val message = when (session.failure) {
+                MediaFailure.AUTHENTICATION -> "登录已失效，请重新登录。"
+                MediaFailure.FORBIDDEN -> "当前账号无权访问此视频。"
+                MediaFailure.EXPIRED -> if (session.recoveryExhausted) "视频暂不可用，可继续查看报告。" else "视频地址已失效。"
+                else -> "视频暂时无法播放。"
+            }
+            Text(message, color = ComposeColor.White, style = MaterialTheme.typography.bodySmall)
+            if (session.failure == MediaFailure.EXPIRED && refreshError != null)
+                Text(refreshError, color = ComposeColor.White, style = MaterialTheme.typography.labelSmall)
+            if (session.failure == MediaFailure.EXPIRED && !session.recoveryExhausted && refreshReport != null)
+                Button(refreshReport, enabled = !refreshing && !session.controlsLocked) { Text(if (refreshing) "正在刷新报告" else "刷新报告并续看") }
+            if (session.failure == MediaFailure.TEMPORARY) Button(session::retry, enabled = !session.controlsLocked) { Text("重试播放") }
+            TextButton(back) { Text("返回比赛", color = VideoHighlight) }
+        }
         session.buffering || !session.videoRendered -> CircularProgressIndicator(Modifier.size(30.dp), color = VideoHighlight)
     }
 }
@@ -471,7 +563,7 @@ internal fun ReplayPlayer(
         ReplayProgress(session, duration, onCollapse)
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            TextButton(session::togglePlayback, enabled = !session.failed && duration > 0) {
+            TextButton(session::togglePlayback, enabled = !session.failed && !session.controlsLocked && duration > 0) {
                 Text(if (session.hasPlaybackIntent) "暂停" else "播放")
             }
             TextButton(onClick = { previous?.invoke() }, enabled = previous != null,
@@ -517,7 +609,7 @@ private fun ReplayProgress(session: ReplayControls, duration: Long, onCollapse: 
                         drag = null
                     },
                     modifier = Modifier.weight(1f).padding(horizontal = 6.dp).testTag("video-slider"),
-                    enabled = !session.failed,
+                    enabled = !session.failed && !session.controlsLocked,
                 )
             } else Spacer(Modifier.weight(1f))
             if (onCollapse != null) TextButton(onCollapse, contentPadding = PaddingValues(horizontal = 8.dp)) {
@@ -556,7 +648,7 @@ internal fun CompactReplayPlayer(session: ReplayControls, expand: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.medium) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            TextButton(session::togglePlayback, enabled = !session.failed && session.duration > 0) {
+            TextButton(session::togglePlayback, enabled = !session.failed && !session.controlsLocked && session.duration > 0) {
                 Text(if (session.hasPlaybackIntent) "暂停" else "播放")
             }
             Column(Modifier.weight(1f).padding(horizontal = 2.dp)) {

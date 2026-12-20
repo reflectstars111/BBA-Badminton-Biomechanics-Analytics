@@ -2,6 +2,10 @@ package app.bba.replay.data
 
 import com.squareup.moshi.Json
 import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
@@ -9,17 +13,41 @@ import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 
-class RealReportRepository internal constructor(private val connection: RealConnection) : ReportRepository {
+class RealReportRepository internal constructor(private val connection: RealConnection) : ReportRepository, ReportReviewRepository {
     constructor(base: HttpUrl, token: () -> String?) : this(RealConnection(base, token))
 
     private val base get() = connection.base
     override val mediaClient get() = connection.media
     private val api = retrofit(base, connection.api).create(RealReportApi::class.java)
+    private val reviewApi = retrofit(base, connection.api.newBuilder().retryOnConnectionFailure(false).build())
+        .create(RealReviewApi::class.java)
 
     override suspend fun report(id: String): ReplayReport = api.report(id).bodyOrThrow().model(base, id)
 
     override suspend fun ask(report: ReplayReport, side: String, query: String): CoachAnswer =
         api.ask(report.id, QuestionBody(side, query)).bodyOrThrow().model(report)
+
+    override suspend fun review(report: ReplayReport, action: ReviewAction): ReplayReport {
+        if (report.localDemo || action.revision != report.revision) throw ProtocolFailure()
+        val updated = reviewApi.review(report.id, reviewRequestBody(action)).bodyOrThrow().model(base, report.id)
+        if (updated.revision.toLong() != report.revision.toLong() + 1) throw RevisionFailure()
+        return updated
+    }
+}
+
+internal interface RealReviewApi {
+    @POST("analyses/{id}/review-actions")
+    suspend fun review(@Path("id") id: String, @Body body: RequestBody): Response<RealReport>
+}
+
+internal fun reviewRequestBody(action: ReviewAction): RequestBody {
+    val body = moshi.adapter(ReviewAction::class.java).toJson(action).toRequestBody("application/json".toMediaType())
+    return object : RequestBody() {
+        override fun contentType() = body.contentType()
+        override fun contentLength() = body.contentLength()
+        override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+        override fun isOneShot() = true
+    }
 }
 
 internal interface RealReportApi {

@@ -38,7 +38,7 @@ internal fun ReportScreen(
     id: String, repository: ReportRepository, mode: RunMode, activity: Activity,
     recovery: RecoverySlot<ReportResume>? = null, restored: ReportResume? = null, back: () -> Unit,
 ) {
-    val model: ReportViewModel = viewModel(key = id) { ReportViewModel(id, repository) }
+    val model: ReportViewModel = viewModel(key = id) { ReportViewModel(id, repository, mode) }
     val state by model.state.collectAsStateWithLifecycle()
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     val report = state.report
@@ -59,37 +59,114 @@ internal fun ReportScreen(
             model::ask, model::retry, model::changeSide, model::refresh) {}
         return
     }
-    key(report.revision) {
-        val valid = remember(restored, report.revision, report.analysisVideoUrl) { restored?.forReport(report) }
-        var tab by rememberSaveable(id, report.revision) { mutableIntStateOf(valid?.tab ?: 0) }
-        var side by rememberSaveable(id, report.revision) { mutableStateOf(valid?.side) }
-        var sourceMs by rememberSaveable(id, report.revision) { mutableLongStateOf(valid?.sourceMs ?: 0) }
-        var analysisMs by rememberSaveable(id, report.revision) { mutableLongStateOf(valid?.analysisMs ?: 0) }
-        var analysisSelected by rememberSaveable(id, report.revision) { mutableStateOf(valid?.track == VideoTrack.ANALYSIS) }
-        var speed by rememberSaveable(id, report.revision) { mutableFloatStateOf(1f) }
-        var muted by rememberSaveable(id, report.revision) { mutableStateOf(false) }
-        val notice = when {
+    val valid = remember(id) { restored?.forReport(report) }
+    var tab by rememberSaveable(id) { mutableIntStateOf(valid?.tab ?: 0) }
+    var side by rememberSaveable(id) { mutableStateOf(valid?.side) }
+    var sourceMs by rememberSaveable(id) { mutableLongStateOf(valid?.sourceMs ?: 0) }
+    var analysisMs by rememberSaveable(id) { mutableLongStateOf(valid?.analysisMs ?: 0) }
+    var analysisSelected by rememberSaveable(id) { mutableStateOf(valid?.track == VideoTrack.ANALYSIS) }
+    var speed by rememberSaveable(id) { mutableFloatStateOf(1f) }
+    var muted by rememberSaveable(id) { mutableStateOf(false) }
+    var savedRevision by rememberSaveable(id) { mutableIntStateOf(report.revision) }
+    var savedScope by rememberSaveable(id) { mutableStateOf(report.scope) }
+    var rallyContext by remember(id) { mutableStateOf(RallyReviewContext()) }
+    var appliedReport by remember(id, repository) { mutableStateOf(report) }
+    var appliedSequence by remember(id, repository) { mutableStateOf(state.update?.sequence) }
+    var notice by remember(id) { mutableStateOf(when {
             restored == null -> null
             valid == null -> "报告已更新，将从当前版本开始复盘。"
             restored.track != valid.track -> "原分析成片不可用，已恢复原片位置。"
             else -> "已恢复上次复盘位置，点击播放继续。"
+        }) }
+    val initialBookmark = remember(id, repository) {
+        if (savedRevision == report.revision && savedScope == report.scope)
+            ReplayBookmark(if (analysisSelected) VideoTrack.ANALYSIS else VideoTrack.SOURCE, sourceMs, analysisMs, speed, muted)
+        else state.update?.takeIf { savedScope == report.scope && it.kind in setOf(ReportUpdateKind.REVIEW, ReportUpdateKind.REVIEW_CHECK) }
+            ?.bookmark ?: ReplayBookmark()
+    }
+    fun saveBookmark(bookmark: ReplayBookmark) {
+        sourceMs = bookmark.sourceMs
+        analysisMs = bookmark.analysisMs
+        analysisSelected = bookmark.track == VideoTrack.ANALYSIS
+        speed = bookmark.speed
+        muted = bookmark.muted
+        savedRevision = appliedReport.revision
+        savedScope = appliedReport.scope
+        if (!appliedReport.localDemo) recovery?.saveAsync(ReportResume(appliedReport.id, appliedReport.revision, bookmark.track,
+            bookmark.sourceMs, bookmark.analysisMs, tab, side ?: appliedReport.availableSides().firstOrNull(), appliedReport.scope))
+    }
+    val session = rememberReplaySession(appliedReport.sourceUrl, appliedReport.analysisVideoUrl, repository.mediaClient,
+        initialBookmark, localDemo = appliedReport.localDemo, timeline = appliedReport.videoTimeline,
+        sessionKey = id, onSave = ::saveBookmark)
+    LaunchedEffect(session, state.loading, state.reviewing, state.update?.sequence) {
+        if (state.loading || state.reviewing) {
+            session.lockControls(true)
+            return@LaunchedEffect
         }
-        val session = rememberReplaySession(
-            report.sourceUrl, report.analysisVideoUrl, repository.mediaClient,
-            ReplayBookmark(if (analysisSelected) VideoTrack.ANALYSIS else VideoTrack.SOURCE, sourceMs, analysisMs, speed, muted),
-            localDemo = report.localDemo, timeline = report.videoTimeline,
-        ) {
-            sourceMs = it.sourceMs
-            analysisMs = it.analysisMs
-            analysisSelected = it.track == VideoTrack.ANALYSIS
-            speed = it.speed
-            muted = it.muted
-            if (!report.localDemo) recovery?.saveAsync(ReportResume(report.id, report.revision, it.track,
-                it.sourceMs, it.analysisMs, tab, side ?: report.availableSides().firstOrNull()))
+        val update = state.update
+        if (update != null && update.sequence != appliedSequence) {
+            val sameScope = appliedReport.id == report.id && appliedReport.scope == report.scope
+            val sameVersion = sameScope && appliedReport.revision == report.revision
+            val retain = sameVersion || (sameScope && update.kind in setOf(ReportUpdateKind.REVIEW, ReportUpdateKind.REVIEW_CHECK))
+            val bookmark = update.bookmark ?: session.bookmark()
+            if (!retain) {
+                tab = 0; side = null; rallyContext = RallyReviewContext()
+                notice = "报告已更新，将从当前版本开始复盘。"
+            } else {
+                side = side?.takeIf { it in report.availableSides() }
+                rallyContext = rallyContext.forReport(report)
+                notice = when {
+                    bookmark.track == VideoTrack.ANALYSIS && report.analysisVideoUrl == null -> "分析成片不可用，已回到原片保存位置。"
+                    update.kind == ReportUpdateKind.MEDIA -> "报告已刷新，视频保持暂停。"
+                    !sameVersion && update.kind == ReportUpdateKind.REVIEW_CHECK -> "报告已更新，请核对最新复核内容。"
+                    else -> null
+                }
+            }
+            appliedReport = report
+            session.updateMedia(MediaAddresses(report.sourceUrl, report.analysisVideoUrl), bookmark, retain,
+                refreshedAddress = update.expiredAddress)
+            appliedSequence = update.sequence
+            saveBookmark(session.bookmark())
+        } else if (savedRevision != report.revision || savedScope != report.scope) {
+            if (savedScope != report.scope || update?.kind !in setOf(ReportUpdateKind.REVIEW, ReportUpdateKind.REVIEW_CHECK)) {
+                tab = 0; side = null; rallyContext = RallyReviewContext()
+                notice = "报告已更新，将从当前版本开始复盘。"
+            }
+            saveBookmark(session.bookmark())
         }
-        ReportPage(state, repository.mediaClient, session, mode, tab, { tab = it },
-            fullscreen, { fullscreen = !fullscreen }, back, model::ask, model::retry, model::changeSide, model::refresh,
-            resumeNotice = notice, initialSide = side, onSideSelected = { side = it }) { ReplayVideoSurface(session) }
+        session.lockControls(false)
+    }
+    val previewReview = BuildConfig.DEBUG && mode == RunMode.OFFLINE_DEMO && appliedReport.localDemo && appliedReport.scope == "dual_side"
+    val reviewAvailable = previewReview || (mode.isReal && repository is ReportReviewRepository && !appliedReport.localDemo)
+    fun refreshMedia() {
+        session.pause()
+        if (model.refreshMedia(session.bookmark(), session.currentAddress)) session.lockControls(true)
+    }
+    fun refreshReport() {
+        if (model.state.value.reviewCheckRequired) {
+            session.pause()
+            if (model.checkReview(session.bookmark())) session.lockControls(true)
+        } else if (mode.isReal && session.failure == MediaFailure.EXPIRED && !session.recoveryExhausted) refreshMedia()
+        else model.refresh()
+    }
+    ReportPage(state.copy(report = appliedReport), repository.mediaClient, session, mode, tab, { tab = it },
+        fullscreen, { fullscreen = !fullscreen }, back, model::ask, model::retry, model::changeSide, ::refreshReport,
+        resumeNotice = notice, initialSide = side, onSideSelected = { side = it }, rallyContext = rallyContext,
+        onRallyContext = { rallyContext = it }, reviewPreview = previewReview,
+        reviewAction = if (reviewAvailable && state.reviewUnavailable == null && !state.reviewCheckRequired && !state.loading && !state.reviewing) {
+            { op, rally, frame ->
+                session.pause()
+                model.openReview(op, rally, frame)
+            }
+        } else null) {
+        ReplayVideoSurface(session, refreshing = state.loading,
+            refreshReport = if (mode.isReal) ::refreshMedia else null, back = back, refreshError = state.error)
+    }
+    state.review?.let { editor ->
+        ReviewEditorDialog(state.report ?: appliedReport, editor, state.loading || state.reviewing, state.reviewUnavailable,
+            model::editReview, model::confirmReview, model::closeReview,
+            submit = { session.pause(); model.submitReview(session.bookmark()); if (model.state.value.reviewing) session.lockControls(true) },
+            check = { session.pause(); if (model.checkReview(session.bookmark())) session.lockControls(true) })
     }
 }
 
@@ -115,6 +192,8 @@ internal fun ReportPage(
     initialCoachClip: String? = null,
     initialCoachOffsetPx: Int = 0,
     resumeNotice: String? = null, initialSide: String? = null, onSideSelected: (String?) -> Unit = {},
+    rallyContext: RallyReviewContext? = null, onRallyContext: (RallyReviewContext) -> Unit = {},
+    reviewPreview: Boolean = false, reviewAction: ((ReviewOp, String?, Long?) -> Unit)? = null,
     videoSurface: @Composable () -> Unit,
 ) {
     val report = state.report
@@ -124,7 +203,7 @@ internal fun ReportPage(
     val keyboard = LocalSoftwareKeyboardController.current
     var collapsed by rememberSaveable(report?.id) { mutableStateOf(initialCollapsed) }
     var info by rememberSaveable(report?.id) { mutableStateOf(false) }
-    val savedTabs = rememberSaveableStateHolder()
+    val savedTabs = key(report?.revision, report?.scope) { rememberSaveableStateHolder() }
     val modeText = when (mode) {
         RunMode.OFFLINE_DEMO -> "演示数据 · 构造统计与讲解"
         RunMode.HTTP_MOCK -> "HTTP Mock · 模拟数据"
@@ -207,14 +286,15 @@ internal fun ReportPage(
                         }
                         Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(session.track == VideoTrack.SOURCE, { session.selectTrack(VideoTrack.SOURCE) },
-                                label = { Text("原片") })
+                                label = { Text("原片") }, enabled = session.canSelectTrack(VideoTrack.SOURCE))
                             FilterChip(session.track == VideoTrack.ANALYSIS, { session.selectTrack(VideoTrack.ANALYSIS) },
-                                label = { Text("分析成片") })
+                                label = { Text("分析成片") }, enabled = session.canSelectTrack(VideoTrack.ANALYSIS))
                             if (mapping?.status == "verified") {
                                 TextButton({
                                     session.selectTrackIndependently(if (session.track == VideoTrack.SOURCE)
                                         VideoTrack.ANALYSIS else VideoTrack.SOURCE)
-                                }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("独立切换") }
+                                }, enabled = session.canSelectTrack(if (session.track == VideoTrack.SOURCE) VideoTrack.ANALYSIS else VideoTrack.SOURCE),
+                                    contentPadding = PaddingValues(horizontal = 4.dp)) { Text("独立切换") }
                             }
                         }
                         val mappingText = when {
@@ -277,14 +357,22 @@ internal fun ReportPage(
                     if (state.error != null) {
                         if (state.retryAllowed) TextButton(refresh) { Text("${state.error}  重试") }
                         else Text(state.error, Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.error)
-                    } else if (state.loading) {
+                    } else if (state.loading || state.reviewing) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    state.reviewNotice?.let { Text(it, Modifier.padding(horizontal = 12.dp), color = Muted,
+                        style = MaterialTheme.typography.bodySmall) }
+                    state.reviewUnavailable?.let { Text(it, Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall) }
+                    if (state.reviewCheckRequired && state.review == null) {
+                        TextButton(refresh, enabled = !state.loading && !state.reviewing) { Text("上次复核结果待核对 · 刷新报告") }
                     }
                     Box(Modifier.weight(1f)) {
                         savedTabs.SaveableStateProvider("${report.id}/${report.revision}/${report.scope}/$tab") {
                             when (tab) {
                                 0 -> ReportOverview(report, session.sourceDuration, mediaClient, initialBodyItem, session::pause)
-                                1 -> RallyReview(report, rallies, session, mediaClient, initialRallyPanel, initialBodyItem)
+                                1 -> RallyReview(report, rallies, session, mediaClient, initialRallyPanel, initialBodyItem,
+                                    rallyContext, onRallyContext, reviewPreview, reviewAction)
                                 2 -> CoachTab(report, state, session, ask, retry, switch, refresh, initialBodyItem,
                                     initialCoachClip, initialCoachOffsetPx, initialSide, onSideSelected)
                             }
@@ -296,6 +384,8 @@ internal fun ReportPage(
                 fullscreen -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
                     if (!mode.isReal) MockLabel(Modifier.align(Alignment.End).padding(end = 12.dp),
                         if (report.localDemo) "演示数据" else "模拟数据")
+                    resumeNotice?.let { Text(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        color = Muted, style = MaterialTheme.typography.bodySmall) }
                     Box(Modifier.weight(1f)) { video(true, true) }
                 }
                 landscape && !keyboardVisible -> Row(Modifier.fillMaxSize().padding(horizontal = 12.dp),

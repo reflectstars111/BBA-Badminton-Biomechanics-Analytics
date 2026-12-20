@@ -203,6 +203,30 @@ internal fun ReportPage(
     val keyboard = LocalSoftwareKeyboardController.current
     var collapsed by rememberSaveable(report?.id) { mutableStateOf(initialCollapsed) }
     var info by rememberSaveable(report?.id) { mutableStateOf(false) }
+    val practiceSession = playback as? ReplaySession
+    val practiceKey = report?.let(::PracticeReportKey)
+    var practiceOpen by remember(practiceSession, mode, practiceKey) { mutableStateOf(false) }
+    var storedProgress by remember(practiceSession, mode) {
+        mutableStateOf(practiceKey?.let { PracticeProgress(it) })
+    }
+    val practiceProgress = practiceKey?.let { storedProgress?.forReport(it) ?: PracticeProgress(it) }
+    SideEffect { if (storedProgress != practiceProgress) storedProgress = practiceProgress }
+    val questions = remember(report, mode) {
+        when {
+            report == null -> emptyList()
+            mode == RunMode.OFFLINE_DEMO && BuildConfig.DEBUG -> teachingQuestions(report)
+            mode.isReal && !report.localDemo -> report.observationQuestions()
+            else -> emptyList()
+        }
+    }
+    fun returnToReview() {
+        practiceSession?.endPractice()
+        practiceOpen = false
+    }
+    BackHandler(practiceOpen) { returnToReview() }
+    LaunchedEffect(state.loading, state.reviewing) {
+        if (practiceOpen && (state.loading || state.reviewing)) returnToReview()
+    }
     val savedTabs = key(report?.revision, report?.scope) { rememberSaveableStateHolder() }
     val modeText = when (mode) {
         RunMode.OFFLINE_DEMO -> "演示数据 · 构造统计与讲解"
@@ -215,15 +239,20 @@ internal fun ReportPage(
             TopAppBar(
                 title = {
                     Column {
-                        Text(report?.title ?: if (mode.isReal) "比赛报告" else "示例比赛报告",
+                        Text(if (practiceOpen) "预判练习" else report?.title ?: if (mode.isReal) "比赛报告" else "示例比赛报告",
                             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(modeText, style = MaterialTheme.typography.labelSmall, color = if (mode.isReal) Muted else CourtGreen,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 },
-                navigationIcon = { IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回比赛") } },
-                actions = { if (report != null) TextButton({ info = true }) { Text("报告信息") } },
+                navigationIcon = { IconButton(if (practiceOpen) ::returnToReview else back) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, if (practiceOpen) "返回复盘" else "返回比赛")
+                } },
+                actions = {
+                    if (practiceOpen) TextButton(::returnToReview) { Text("返回复盘") }
+                    else if (report != null) TextButton({ info = true }) { Text("报告信息") }
+                },
             )
         }
         if (report == null || playback == null) {
@@ -372,7 +401,15 @@ internal fun ReportPage(
                             when (tab) {
                                 0 -> ReportOverview(report, session.sourceDuration, mediaClient, initialBodyItem, session::pause)
                                 1 -> RallyReview(report, rallies, session, mediaClient, initialRallyPanel, initialBodyItem,
-                                    rallyContext, onRallyContext, reviewPreview, reviewAction)
+                                    rallyContext, onRallyContext, reviewPreview, reviewAction,
+                                    openPractice = if (report.scope == "dual_side" && practiceSession != null &&
+                                        !state.loading && !state.reviewing && (mode.isReal || mode == RunMode.OFFLINE_DEMO)) {
+                                        {
+                                            practiceSession.beginPractice()
+                                            info = false
+                                            practiceOpen = true
+                                        }
+                                    } else null)
                                 2 -> CoachTab(report, state, session, ask, retry, switch, refresh, initialBodyItem,
                                     initialCoachClip, initialCoachOffsetPx, initialSide, onSideSelected)
                             }
@@ -381,6 +418,9 @@ internal fun ReportPage(
                 }
             }
             when {
+                practiceOpen && practiceSession != null && practiceProgress != null -> PredictionPracticePage(
+                    report, questions, practiceProgress, practiceSession, landscape,
+                    { storedProgress = it }, ::returnToReview, sharedSurface)
                 fullscreen -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
                     if (!mode.isReal) MockLabel(Modifier.align(Alignment.End).padding(end = 12.dp),
                         if (report.localDemo) "演示数据" else "模拟数据")

@@ -65,6 +65,22 @@ internal const val EVIDENCE_STOP_INTERVAL_MS = 20L
 internal fun boundedPlaybackPosition(current: Long, duration: Long): Long =
     current.coerceIn(0L, if (duration >= 0) duration else Long.MAX_VALUE)
 
+internal enum class ObservationStopAction { WAIT, CANCEL, SEEK_UNCONFIRMED, SEEK_AND_VERIFY, COMPLETE }
+
+internal fun observationStopAction(
+    current: Long, end: Long, duration: Long, ready: Boolean, ended: Boolean,
+    settling: Boolean, playbackIntent: Boolean,
+): ObservationStopAction {
+    if (duration > 0 && end >= duration) return ObservationStopAction.CANCEL
+    if (ended) return if (current >= end) ObservationStopAction.SEEK_UNCONFIRMED else ObservationStopAction.CANCEL
+    val usable = duration > 0 && ready
+    if (!settling && current >= end) {
+        return if (usable) ObservationStopAction.SEEK_AND_VERIFY else ObservationStopAction.SEEK_UNCONFIRMED
+    }
+    return if (settling && usable && current == end && !playbackIntent) ObservationStopAction.COMPLETE
+        else ObservationStopAction.WAIT
+}
+
 internal interface ReplayControls {
     val track: VideoTrack
     val sourceDuration: Long?
@@ -144,6 +160,9 @@ internal class ReplaySession(
         private set
     var stopAt by mutableStateOf<Long?>(null)
         private set
+    private var observationComplete: (() -> Unit)? = null
+    private var observationSettling = false
+    private var beforePractice: ReplayBookmark? = null
     private var lastExactSeek: Long? = null
     private var initialStartCheck: Long? = null
     private val diagnostics = if (BuildConfig.DEBUG) PlaybackDiagnostics(SystemClock::elapsedRealtime) else null
@@ -187,7 +206,7 @@ internal class ReplaySession(
             }
         }
         override fun onPlayerError(error: PlaybackException) {
-            stopAt = null
+            clearStop()
             val known = boundedPlaybackPosition(player.currentPosition, player.duration)
             if (player.duration >= 0 || known > 0) position = known
             val reason = mediaFailure(httpStatus(error))
@@ -224,13 +243,44 @@ internal class ReplaySession(
     fun checkEvidenceStop() {
         val end = stopAt ?: return
         val total = player.duration
+        val complete = observationComplete
+        if (complete != null) {
+            val current = boundedPlaybackPosition(player.currentPosition, total)
+            when (observationStopAction(current, end, total,
+                ready = player.playbackState == Player.STATE_READY && videoRendered,
+                ended = player.playbackState == Player.STATE_ENDED,
+                settling = observationSettling, playbackIntent = player.playWhenReady)) {
+                ObservationStopAction.CANCEL -> pause()
+                ObservationStopAction.SEEK_UNCONFIRMED -> seekPaused(end)
+                ObservationStopAction.SEEK_AND_VERIFY -> {
+                    seekPaused(end)
+                    if (!failed) {
+                        stopAt = end
+                        observationComplete = complete
+                        observationSettling = true
+                    }
+                }
+                ObservationStopAction.COMPLETE -> {
+                    clearStop()
+                    complete()
+                }
+                ObservationStopAction.WAIT -> Unit
+            }
+            return
+        }
         if (total > 0 && end >= total) pause()
         else if (boundedPlaybackPosition(player.currentPosition, total) >= end ||
             player.playbackState == Player.STATE_ENDED) seekPaused(end)
     }
 
-    override fun pause() {
+    private fun clearStop() {
         stopAt = null
+        observationComplete = null
+        observationSettling = false
+    }
+
+    override fun pause() {
+        clearStop()
         player.pause()
         sync()
     }
@@ -295,6 +345,30 @@ internal class ReplaySession(
         sync()
     }
 
+    fun beginPractice() {
+        pause()
+        if (beforePractice == null) beforePractice = bookmark()
+    }
+
+    fun endPractice() {
+        val saved = beforePractice ?: return
+        beforePractice = null
+        pause()
+        updateMedia(media, saved, retainPosition = true)
+        if (failure == MediaFailure.TEMPORARY && track == saved.track) {
+            // Retain the original retry target even though the current decoder cannot seek yet.
+            position = boundedPlaybackPosition(if (track == VideoTrack.SOURCE) saved.sourceMs else saved.analysisMs,
+                player.duration)
+            lastExactSeek = null
+        }
+    }
+
+    fun playObservation(window: ReplayWindow, complete: () -> Unit) {
+        if (window.shots.size != 2 || !canSeekSource(window.endMs)) return
+        playSourceWindow(window)
+        observationComplete = complete
+    }
+
     override fun canSeekSource(target: Long): Boolean =
         !controlsLocked && media.source !in blocked && target >= 0 && (sourceDuration?.let { target < it } ?: true) &&
             (track != VideoTrack.SOURCE || !failed)
@@ -308,6 +382,7 @@ internal class ReplaySession(
     }
 
     fun bookmark(): ReplayBookmark {
+        beforePractice?.let { return it }
         saveCurrentTrack()
         return ReplayBookmark(track, sourceBookmark, analysisBookmark, speed, muted)
     }
@@ -373,6 +448,7 @@ internal class ReplaySession(
 
     fun updateMedia(next: MediaAddresses, saved: ReplayBookmark, retainPosition: Boolean,
         refreshedAddress: String? = null, pauseAfterUpdate: Boolean = true) {
+        beforePractice = null
         if (refreshedAddress != null) refreshed[refreshedAddress] = true
         val previous = media
         val previousAddress = currentAddress

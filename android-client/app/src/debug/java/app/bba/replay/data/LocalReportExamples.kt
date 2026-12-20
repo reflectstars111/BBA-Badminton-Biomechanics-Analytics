@@ -5,6 +5,14 @@ import kotlin.math.roundToLong
 internal const val DUAL_EXAMPLE = "demo_report_dual"
 internal const val NEAR_EXAMPLE = "demo_report_near"
 
+internal fun teachingQuestions(report: ReplayReport, reverse: Boolean = false): List<PracticeQuestion> {
+    if (!report.localDemo || report.id != DUAL_EXAMPLE || report.scope != "dual_side") return emptyList()
+    val clips = report.practiceClips()
+    val left = clips.singleOrNull { it.rallyId == "r1" } ?: return emptyList()
+    val right = clips.singleOrNull { it.rallyId == "r2" } ?: return emptyList()
+    return listOf(PracticeQuestion(if (reverse) listOf(right, left) else listOf(left, right), PracticeKind.TEACHING))
+}
+
 internal class LocalReportExamples : ReportRepository {
     override val mediaClient = okhttp3.OkHttpClient.Builder().addInterceptor {
         throw java.io.IOException("Offline demo has no network access")

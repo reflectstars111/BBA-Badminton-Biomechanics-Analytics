@@ -45,7 +45,8 @@ internal data class RallyReviewContext(
 internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: ReplayControls,
     mediaClient: OkHttpClient, initialPanel: Int = 0, initialItem: Int = 0,
     initialContext: RallyReviewContext? = null, onContext: (RallyReviewContext) -> Unit = {},
-    reviewPreview: Boolean = false, reviewAction: ((ReviewOp, String?, Long?) -> Unit)? = null) {
+    reviewPreview: Boolean = false, reviewAction: ((ReviewOp, String?, Long?) -> Unit)? = null,
+    openPractice: (() -> Unit)? = null) {
     var panel by rememberSaveable { mutableIntStateOf(initialContext?.panel ?: initialPanel) }
     var selectedRally by rememberSaveable { mutableStateOf(initialContext?.rallyId) }
     var sideFilter by rememberSaveable { mutableStateOf(initialContext?.side) }
@@ -66,12 +67,13 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
     LaunchedEffect(panel, selectedRally, sideFilter, turnSide, opener, outcome) { onContext(context()) }
     LaunchedEffect(opposition) { if (!opposition) panel = 0 }
     Column(Modifier.fillMaxSize()) {
-        if (opposition) SecondaryTabRow(selectedTabIndex = panel) {
-            listOf("逐回合", "攻防转折").forEachIndexed { index, text ->
+        if (opposition || openPractice != null) SecondaryTabRow(selectedTabIndex = if (opposition) panel else 0) {
+            (if (opposition) listOf("逐回合", "攻防转折") else listOf("逐回合")).forEachIndexed { index, text ->
                 Tab(panel == index, { panel = index }, text = { Text(text) },
                     selectedContentColor = MaterialTheme.colorScheme.primary,
                     unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (openPractice != null) Tab(false, openPractice, text = { Text("预判练习") })
         }
         if (opposition && panel == 1) {
             InitiativePanel(report, session, turnSide, { turnSide = it }, opener, { opener = it },

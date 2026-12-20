@@ -55,8 +55,11 @@ internal class AnalysisDraft(record: DraftRecord? = null, private val recovery: 
 
     fun selectOptions(value: CaptureOptions) {
         if (options == value) return
-        options = value
-        clearPreview(null)
+        val updated = snapshot().withOptions(value)
+        options = updated.options
+        frame = updated.frame
+        previewId = updated.previewId
+        reference = updated.reference
         save()
     }
 
@@ -75,11 +78,13 @@ internal class AnalysisDraft(record: DraftRecord? = null, private val recovery: 
         save()
     }
 
-    fun acceptPreview(preview: CourtPreview, coordinates: List<Double>) {
-        frame = preview.frame
-        previewId = preview.id
-        reference = coordinates.toList()
+    fun acceptPreview(preview: CourtPreview, coordinates: List<Double>): Boolean {
+        val updated = snapshot().withPreview(preview, coordinates) ?: return false
+        frame = updated.frame
+        previewId = updated.previewId
+        reference = updated.reference
         save()
+        return true
     }
 
     fun editPoints(coordinates: List<Double>) {
@@ -125,6 +130,7 @@ internal fun ImportScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
+    var editUploaded by remember { mutableStateOf(false) }
     LaunchedEffect(draft.id) {
         if (draft.selected && draft.local == null && draft.upload == null) {
             selecting = true
@@ -211,7 +217,22 @@ internal fun ImportScreen(
                 (local.bytes ?: 0L) > cap -> error = uploadLimitExceeded(health)
                 else -> confirm = true
             }
-        }, healthStatus = healthStatus, refreshHealth = refreshHealth)
+        }, healthStatus = healthStatus, refreshHealth = refreshHealth,
+        editUploadedOptions = {
+            scope.launch {
+                try {
+                    val pending = files.journal.read()
+                    if (pending != null && pending.analysisId == null) error = "请先返回比赛历史处理待确认的提交。"
+                    else editUploaded = true
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (problem: Exception) { error = failureText(problem) }
+            }
+        })
+
+    if (editUploaded) CaptureOptionsDialog(draft.options, { editUploaded = false }) {
+        draft.selectOptions(it)
+        editUploaded = false
+    }
 
     if (confirm) {
         val metered = context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
@@ -232,15 +253,24 @@ internal fun ImportForm(
     selecting: Boolean, uploading: Boolean, transfer: Transfer?, error: String?, playing: Boolean,
     back: () -> Unit, pick: () -> Unit, togglePreview: () -> Unit, cancelUpload: () -> Unit, continueUpload: () -> Unit,
     healthStatus: HealthStatus = HealthStatus.CURRENT, refreshHealth: () -> Unit = {},
+    editUploadedOptions: (() -> Unit)? = null,
 ) {
     val local = draft.local
     FlowPage("新建分析", mock, back) {
-        Text(if (uploading) "正在准备分析素材" else "选择比赛录像", style = MaterialTheme.typography.headlineSmall)
+        Text(when {
+            uploading -> "正在准备分析素材"
+            draft.upload != null -> "已上传的录像"
+            else -> "选择比赛录像"
+        }, style = MaterialTheme.typography.headlineSmall)
         if (mock) Text("模拟分析使用固定演示素材；所选录像仅在本机预览。", color = Muted)
         if (!uploading) BbaOutlinedButton(
             pick, Modifier.fillMaxWidth(), enabled = !selecting,
-        ) { Text(if (local == null) "从相册选择视频" else "重新选择视频") }
+        ) { Text(if (draft.upload != null) "更换录像" else if (local == null) "从相册选择视频" else "重新选择视频") }
         if (selecting) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (local == null) draft.upload?.let { uploaded ->
+            Text(uploaded.name, style = MaterialTheme.typography.titleMedium)
+            Text("已上传 · ${clockText(uploaded.durationMs)} · ${uploaded.width} × ${uploaded.height}", color = Muted)
+        }
         if (local != null) {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -266,23 +296,16 @@ internal fun ImportForm(
         }
         if (uploading && local == null) Text("素材 · ${draft.options.input.label} / ${draft.options.view.label}", color = Muted)
         if (!uploading) {
-            Text("素材类型", style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                InputKind.entries.forEach { kind ->
-                    FilterChip(draft.options.input == kind, { draft.selectOptions(draft.options.copy(input = kind)) },
-                        label = { Text(kind.label) })
-                }
-            }
-            Text("拍摄机位", style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ViewKind.entries.forEach { kind ->
-                    FilterChip(draft.options.view == kind, { draft.selectOptions(draft.options.copy(view = kind)) },
-                        label = { Text(kind.label) })
-                }
+            if (draft.upload == null) CaptureOptionsFields(draft.options, draft::selectOptions)
+            else {
+                Text("分析参数 · ${draft.options.input.label} / ${draft.options.view.label}")
+                editUploadedOptions?.let { BbaOutlinedButton(it, enabled = !selecting) { Text("修改分析参数") } }
+                Text("继续时复用已上传的有效录像。", color = Muted)
             }
         }
         if (!mock) {
-            Text("视频将上传至 $host，用于转码、球场标定和比赛分析。仅上传你有权处理的录像。", color = Muted)
+            Text(if (draft.upload == null) "视频将上传至 $host，用于转码、球场标定和比赛分析。仅上传你有权处理的录像。"
+                else "已上传素材将用于球场标定和比赛分析。", color = Muted)
             Text(uploadLimitText(health, healthStatus, draft.upload?.retentionDays), color = Muted)
             if (healthStatus != HealthStatus.CURRENT || health == null) {
                 TextButton(refreshHealth, enabled = healthStatus != HealthStatus.FETCHING && !uploading) { Text("刷新服务限制") }
@@ -325,6 +348,38 @@ internal fun ImportForm(
             }) }
         }
     }
+}
+
+@Composable
+private fun CaptureOptionsFields(options: CaptureOptions, change: (CaptureOptions) -> Unit) {
+    Text("素材类型", style = MaterialTheme.typography.titleMedium)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        InputKind.entries.forEach { kind ->
+            FilterChip(options.input == kind, { change(options.copy(input = kind)) }, label = { Text(kind.label) })
+        }
+    }
+    Text("拍摄机位", style = MaterialTheme.typography.titleMedium)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ViewKind.entries.forEach { kind ->
+            FilterChip(options.view == kind, { change(options.copy(view = kind)) }, label = { Text(kind.label) })
+        }
+    }
+}
+
+@Composable
+internal fun CaptureOptionsDialog(options: CaptureOptions, dismiss: () -> Unit, apply: (CaptureOptions) -> Unit) {
+    var selected by remember(options) { mutableStateOf(options) }
+    AlertDialog(
+        onDismissRequest = dismiss, title = { Text("修改分析参数") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("复用已上传录像。应用新参数后会重新获取代表帧，并要求重新确认四角。", color = Muted)
+                CaptureOptionsFields(selected) { selected = it }
+            }
+        },
+        confirmButton = { Button({ apply(selected) }, enabled = selected != options) { Text("应用参数") } },
+        dismissButton = { TextButton(dismiss) { Text("取消") } },
+    )
 }
 
 internal fun uploadLimitText(health: Health?, status: HealthStatus, uploadRetention: Int? = null): String {

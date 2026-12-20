@@ -2,6 +2,7 @@ package app.bba.replay.data
 
 import com.squareup.moshi.Json
 import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import retrofit2.Response
 import retrofit2.http.*
@@ -35,14 +36,21 @@ internal interface PrivateAuthApi {
 }
 
 internal class AuthRepository(private val base: HttpUrl) {
-    private val public = retrofit(base, httpClient().addInterceptor { chain ->
+    private val publicClient: OkHttpClient = buildPublicClient()
+    private val publicCleanup = ClientCleanup(publicClient)
+    private val public = retrofit(base, publicClient).create(PublicAuthApi::class.java)
+
+    private fun buildPublicClient(): OkHttpClient = httpClient().addInterceptor { chain ->
+        if (publicCleanup.isClosing) throw java.io.IOException("Authentication connection closed")
         val response = chain.proceed(chain.request())
         if (response.header("X-BBA-Mock") != null) {
             response.close()
             throw ProtocolFailure()
         }
         response
-    }.build()).create(PublicAuthApi::class.java)
+    }.build()
+
+    fun closeAsync() = publicCleanup.closeAsync()
 
     suspend fun health() = public.health().bodyOrThrow()
     suspend fun login(username: String, password: String): Session {
@@ -52,16 +60,21 @@ internal class AuthRepository(private val base: HttpUrl) {
     }
 
     suspend fun identify(saved: Session): Session {
-        val actual = authenticated(saved.token).me().bodyOrThrow()
+        val actual = authenticated(saved.token) { it.me().bodyOrThrow() }
         if (actual.userId != saved.userId) throw ProtocolFailure()
         return saved.copy(username = actual.username, expiresAt = actual.expiresAt)
     }
 
     suspend fun logout(token: String) {
-        val response = authenticated(token).logout(ByteArray(0).toRequestBody())
-        if (!response.isSuccessful) response.bodyOrThrow()
+        authenticated(token) { api ->
+            val response = api.logout(ByteArray(0).toRequestBody())
+            if (!response.isSuccessful) response.bodyOrThrow()
+        }
     }
 
-    private fun authenticated(token: String) =
-        retrofit(base, RealConnection(base, { token }).api).create(PrivateAuthApi::class.java)
+    private suspend fun <T> authenticated(token: String, action: suspend (PrivateAuthApi) -> T): T {
+        val connection = RealConnection(base, { token })
+        return try { action(retrofit(base, connection.api).create(PrivateAuthApi::class.java)) }
+        finally { connection.closeAsync() }
+    }
 }

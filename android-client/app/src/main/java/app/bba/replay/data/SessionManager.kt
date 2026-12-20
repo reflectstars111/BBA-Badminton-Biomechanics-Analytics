@@ -28,6 +28,11 @@ internal class SessionManager(private val context: Context, private val base: Ht
     private val accounts = mutableMapOf<String, AccountFiles>()
     private var healthJob: Job? = null
 
+    override fun onCleared() {
+        backend?.closeAsync()
+        super.onCleared()
+    }
+
     fun files(session: Session): AccountFiles = accounts.getOrPut(session.userId) {
         AccountFiles(context, "real|$base|${session.userId}", recoveryOwner = recoveryOwner(mode, base.toString(), session.userId))
     }
@@ -122,6 +127,7 @@ internal class SessionManager(private val context: Context, private val base: Ht
     }
 
     private fun clear(session: Session, message: String, revoke: Boolean) {
+        val generation = mutable.value.generation
         val discarded = if (revoke) accounts.remove(session.userId)?.also { it.discard() } else null
         mutable.update { it.copy(session = null, busy = true, message = message) }
         viewModelScope.launch {
@@ -140,9 +146,13 @@ internal class SessionManager(private val context: Context, private val base: Ht
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    if (mutable.value.session == null && !mutable.value.busy && mutable.value.message == message &&
-                        !(error is ApiFailure && error.status == 401)
-                    ) mutable.update { it.copy(message = "已在此设备退出，服务器撤销尚未确认。") }
+                    if (!(error is ApiFailure && error.status == 401)) mutable.update {
+                        if (it.session == null && !it.busy && it.generation == generation &&
+                            it.message in setOf(message, "已退出登录，但部分私有缓存清理失败。")) {
+                            it.copy(message = if (it.message == message) "已在此设备退出，服务器撤销尚未确认。"
+                                else "${it.message} 服务器撤销尚未确认。")
+                        } else it
+                    }
                 }
             }
         }

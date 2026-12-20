@@ -154,6 +154,8 @@ internal fun AppNavigation(
                                 if (!environment.isMock) refreshHealth()
                                 nav.navigate(if (draft.upload != null) "court" else "import")
                             }, Modifier.fillMaxWidth()) { Text("继续上次分析") }
+                            if (draft.upload != null) Text("已上传录像 · 标定页可修改分析参数。", color = Muted,
+                                style = MaterialTheme.typography.bodySmall)
                             TextButton({ abandon = true }) { Text("放弃分析草稿") }
                         } else if (pending && draft.touched) {
                             Text("请先处理下方待确认的提交，草稿已保留。", color = Muted)

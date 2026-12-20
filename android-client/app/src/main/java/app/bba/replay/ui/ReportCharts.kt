@@ -104,8 +104,8 @@ internal fun ReportChartDialog(chart: ReportChart, client: OkHttpClient, close: 
                 val url = chart.url ?: throw ProtocolFailure()
                 val api = retrofit(url.toHttpUrl().newBuilder().encodedPath("/").build(), client)
                     .create(PreviewImageApi::class.java)
-                api.get(url).bodyOrThrow().use { body ->
-                    withContext(Dispatchers.IO) { BitmapFactory.decodeStream(body.byteStream()) }
+                withContext(Dispatchers.IO) {
+                    api.get(url).bodyOrThrow().use { body -> BitmapFactory.decodeStream(body.byteStream()) }
                 }
             } ?: throw IOException("Chart image could not be decoded")
         } catch (cancelled: CancellationException) {

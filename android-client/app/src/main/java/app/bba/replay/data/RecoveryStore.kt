@@ -45,11 +45,21 @@ internal data class DraftRecord(
     val previewId: String? = null,
     val reference: List<Double>? = null,
 ) {
-    fun pointsFor(preview: CourtPreview): List<Double>? = reference.takeIf {
-        upload?.id == preview.uploadId && previewId == preview.id && frame == preview.frame &&
+    private fun matchesUploadAndOptions(preview: CourtPreview) =
+        upload?.id == preview.uploadId &&
             (preview.inputKind == null || preview.inputKind == options.input.wire) &&
             (preview.viewKind == null || preview.viewKind == options.view.wire)
+
+    fun pointsFor(preview: CourtPreview): List<Double>? = reference.takeIf {
+        matchesUploadAndOptions(preview) && previewId == preview.id && frame == preview.frame
     }
+
+    fun withOptions(value: CaptureOptions) = if (options == value) this
+        else copy(options = value, frame = null, previewId = null, reference = null)
+
+    fun withPreview(preview: CourtPreview, coordinates: List<Double>): DraftRecord? =
+        takeIf { matchesUploadAndOptions(preview) }?.copy(frame = preview.frame, previewId = preview.id,
+            reference = coordinates.toList())
 
     fun wasSubmitted(entry: TaskSubmission?) = entry?.analysisId != null && entry.draftId == id
 }

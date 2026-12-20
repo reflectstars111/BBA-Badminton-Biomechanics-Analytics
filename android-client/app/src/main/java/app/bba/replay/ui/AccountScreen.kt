@@ -75,7 +75,7 @@ private fun RealRoot(activity: Activity, mode: RunMode, switch: (RunMode) -> Uni
             { realFiles?.access?.access { session.token } }, manager::expired)
     }
     DisposableEffect(connection) {
-        onDispose { connection?.cancelCalls() }
+        onDispose { connection?.closeAsync() }
     }
     val real = remember(connection) {
         connection?.let { AppEnvironment(mode, RealReportRepository(it), workflow = RealWorkflowRepository(it)) }

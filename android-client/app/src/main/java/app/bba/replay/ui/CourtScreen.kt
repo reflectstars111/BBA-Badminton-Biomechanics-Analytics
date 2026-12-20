@@ -51,23 +51,17 @@ internal fun CourtScreen(
     }
     val options = recovery?.options ?: draft.options
     val scope = rememberCoroutineScope()
-    val frameState = if (recovery == null) remember(uploadId, options) { mutableStateOf(draft.frame) }
-        else rememberSaveable(uploadId, options) { mutableStateOf<Int?>(null) }
-    var frame by frameState
+    var recoveryFrame by rememberSaveable(uploadId, options) { mutableStateOf<Int?>(null) }
+    var calibration by remember(uploadId, options) {
+        mutableStateOf(CalibrationPreviewState<Bitmap>(FrameRequest(if (recovery == null) draft.frame else recoveryFrame)))
+    }
     var inputFrame by rememberSaveable(uploadId, options) { mutableStateOf("") }
-    var request by remember { mutableIntStateOf(0) }
-    var retrying by remember { mutableStateOf(true) }
-    var preview by remember { mutableStateOf<CourtPreview?>(null) }
-    var bitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var points by remember { mutableStateOf(emptyList<Point>()) }
-    var reset by remember { mutableIntStateOf(0) }
-    var confirmed by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<Int?>(null) }
-    var loadingError by remember { mutableStateOf<String?>(null) }
-    var expiredUpload by remember { mutableStateOf(false) }
-    var submitError by remember { mutableStateOf<String?>(null) }
+    var reset by remember(uploadId, options) { mutableIntStateOf(0) }
+    var editing by remember(uploadId, options) { mutableStateOf<Int?>(null) }
+    var submitError by remember(uploadId, options) { mutableStateOf<String?>(null) }
     var submitting by remember { mutableStateOf(false) }
-    var dialog by remember { mutableStateOf(false) }
+    var dialog by remember(uploadId, options) { mutableStateOf(false) }
+    var editOptions by remember(uploadId, options) { mutableStateOf(false) }
     val owner = LocalLifecycleOwner.current
     val canSave by rememberUpdatedState(recovery == null && !submitting && draft.touched)
     DisposableEffect(owner, draft) {
@@ -78,87 +72,130 @@ internal fun CourtScreen(
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
 
-    fun load(target: Int?) {
-        if (recovery == null && target != draft.frame) {
-            draft.clearPreview(target)
-            draft.save()
-        }
-        frame = target
-        confirmed = false
-        preview = null
-        bitmap = null
-        points = emptyList()
-        loadingError = null
-        expiredUpload = false
+    fun load(target: Int?, invalidateCurrent: Boolean = false) {
+        if (submitting && !invalidateCurrent) return
+        if (recovery != null) recoveryFrame = target
+        editing = null
+        dialog = false
         submitError = null
-        retrying = true
-        request += 1
+        calibration = calibration.begin(target, invalidateCurrent)
     }
 
-    LaunchedEffect(uploadId, options, request) {
+    val requested = calibration.request
+    LaunchedEffect(uploadId, options, requested) {
+        var receivedPreview = false
         try {
-            val current = repository.preview(uploadId, options, if (mock) null else frame)
+            val current = repository.preview(uploadId, options, if (mock) null else requested.target)
+            receivedPreview = true
             if (current.width <= 0 || current.height <= 0) throw ProtocolFailure()
             val image = if (mock) mockFrame(context.cacheDir, current, upload?.fps ?: 30.0, repository.mediaClient)
                 else loadPreviewImage(current, repository.mediaClient)
-            preview = current
-            bitmap = image
+            ensureActive()
+            if (calibration.request != requested || !calibration.loading ||
+                (recovery == null && (draft.upload?.id != uploadId || draft.options != options))) return@LaunchedEffect
             val savedPoints = if (recovery == null) draft.snapshot().pointsFor(current) else null
-            points = if (savedPoints != null) savedPoints.chunked(2).filter { it.size == 2 }
+            val points = if (savedPoints != null) savedPoints.chunked(2).filter { it.size == 2 }
                 .map { Point(it[0], it[1]) }.takeIf { it.size <= 4 && it.all(Point::insideContract) }.orEmpty()
             else courtPoints(recovery?.request?.takeIf { it.previewId == current.id }?.reference ?: current.reference)
+            val accepted = calibration.accept(requested, current, image, points)
+            if (recovery == null && !draft.acceptPreview(current, points.coordinates())) throw ProtocolFailure()
+            if (calibration.invalidated) submitError = null
+            calibration = accepted
             inputFrame = current.frame.toString()
-            confirmed = false
-            if (recovery == null) draft.acceptPreview(current, points.coordinates())
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            expiredUpload = error is ApiFailure && error.status in setOf(403, 404, 410)
-            loadingError = if (expiredUpload) {
+            val expired = !receivedPreview && error is ApiFailure && error.status in setOf(403, 404, 410) &&
+                error.code !in setOf("PREVIEW_FAILED", "BAD_FRAME", "PREVIEW_LIMIT")
+            val message = if (expired) {
                 "原上传已失效或不可访问，请重新选择录像。"
+            } else if (error is ApiFailure && error.code == "PREVIEW_FAILED") {
+                "代表帧生成失败。${failureText(error)}"
             } else failureText(error)
-        } finally {
-            retrying = false
+            val failed = calibration.fail(requested, message, expired)
+            if (failed !== calibration) {
+                calibration = failed
+                failed.loaded?.let { inputFrame = it.preview.frame.toString() }
+            }
         }
     }
 
-    val current = preview
-    val ready = !retrying && !submitting && current != null && bitmap != null
+    val loaded = calibration.loaded
+    val current = loaded?.preview
+    val points = loaded?.points.orEmpty()
+    val ready = calibration.canUse && !submitting
+    fun canEditDisplayed() = !submitting && calibration.canUse && calibration.loaded?.sequence == loaded?.sequence &&
+        (recovery != null || (draft.options == options && draft.upload?.id == uploadId))
+    val loadingError = calibration.error?.let { reason ->
+        when {
+            current == null -> reason
+            calibration.expiredUpload -> "换帧未成功，原画面仅供查看。\n$reason"
+            calibration.invalidated -> "原标定已失效，重新获取有效帧后才能提交。\n$reason"
+            else -> "${requested.target?.let { "第 $it 帧" } ?: "推荐帧"}获取失败，仍保留第 ${current.frame} 帧和原角点。\n$reason"
+        }
+    }
     CourtForm(
         upload?.name ?: recovery?.name ?: uploadId, options, upload?.frameCount, recovery, mock,
-        frame, inputFrame, current, bitmap, points, request, reset, confirmed, retrying, submitting,
-        loadingError, submitError, back, { if (recovery == null) draft.requireReselect(); reselect() }, ::load,
+        requested.target, inputFrame, current, loaded?.image, points, loaded?.sequence ?: 0, reset,
+        loaded?.confirmed == true && !calibration.invalidated && !calibration.expiredUpload, calibration.loading, submitting,
+        loadingError, submitError, back, { if (recovery == null) draft.requireReselect(); reselect() }, { load(it) },
         onFrameInput = { inputFrame = it },
         onPoints = {
-            points = it
-            if (recovery == null) draft.editPoints(points.coordinates())
-            confirmed = false
-            submitError = null
+            if (canEditDisplayed()) {
+                calibration = calibration.edit(it)
+                if (recovery == null) draft.editPoints(it.coordinates())
+                submitError = null
+            }
         },
-        resetView = { reset++ }, editPoint = { editing = it },
-        confirm = { confirmed = true }, submit = { dialog = true },
-        expiredUpload = expiredUpload,
+        resetView = { reset++ }, editPoint = { if (canEditDisplayed()) editing = it },
+        confirm = { if (canEditDisplayed() && courtIssue(calibration.loaded?.points.orEmpty()) == null) calibration = calibration.confirm() },
+        submit = { if (canEditDisplayed() && calibration.loaded?.confirmed == true) dialog = true },
+        expiredUpload = calibration.expiredUpload, invalidatedPreview = calibration.invalidated,
+        keepPrevious = if (loadingError != null && ready && current != null) {
+            { if (canEditDisplayed()) { calibration = calibration.keepCurrent(); inputFrame = current.frame.toString() } }
+        } else null,
+        modifyOptions = if (recovery == null && !calibration.expiredUpload) {
+            {
+                scope.launch {
+                    try {
+                        val pending = coordinator.latest()
+                        if (pending != null && pending.analysisId == null) submitError = "请先返回比赛历史处理待确认的提交。"
+                        else if (!submitting && draft.options == options && draft.upload?.id == uploadId) editOptions = true
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (problem: Exception) { submitError = failureText(problem) }
+                }
+            }
+        } else null,
+        showRecommendedFrame = requested.target != null || (loaded != null && loaded.sequence != requested.sequence),
     )
 
     val editAt = editing
-    if (editAt != null && editAt in points.indices) {
+    if (editAt != null && editAt in points.indices && ready) {
         CoordinateDialog(CORNER_LABELS[editAt], points[editAt], { editing = null }) {
-            points = points.toMutableList().apply { this[editAt] = it }
-            if (recovery == null) draft.editPoints(points.coordinates())
-            confirmed = false
-            submitError = null
+            if (canEditDisplayed()) {
+                val adjusted = points.toMutableList().apply { this[editAt] = it }
+                calibration = calibration.edit(adjusted)
+                if (recovery == null) draft.editPoints(adjusted.coordinates())
+                submitError = null
+            }
             editing = null
         }
     }
 
-    if (dialog && current != null && ready && confirmed) {
+    if (editOptions && !submitting) CaptureOptionsDialog(options, { editOptions = false }) {
+        draft.selectOptions(it)
+        editOptions = false
+    }
+
+    if (dialog && current != null && ready && loaded?.confirmed == true) {
         AlertDialog(
             onDismissRequest = { dialog = false },
             title = { Text("确认提交分析") },
             text = { Text("将使用当前素材、机位和已确认的四角创建任务。") },
             confirmButton = {
-                Button({
+                Button(click@{
                     dialog = false
+                    if (!canEditDisplayed() || calibration.loaded?.confirmed != true) return@click
                     submitting = true
                     submitError = null
                     val body = recovery?.request?.copy(
@@ -173,7 +210,7 @@ internal fun CourtScreen(
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
-                            if (error is ApiFailure && error.code == "PREVIEW_MISMATCH") load(null)
+                            if (error is ApiFailure && error.code == "PREVIEW_MISMATCH") load(null, invalidateCurrent = true)
                             submitError = failureText(error)
                         } finally {
                             submitting = false
@@ -194,10 +231,12 @@ internal fun CourtForm(
     loadingError: String?, submitError: String?, back: () -> Unit, reselect: () -> Unit, load: (Int?) -> Unit,
     onFrameInput: (String) -> Unit, onPoints: (List<Point>) -> Unit, resetView: () -> Unit,
     editPoint: (Int) -> Unit, confirm: () -> Unit, submit: () -> Unit,
-    initialNumbersExpanded: Boolean = false, expiredUpload: Boolean = false,
+    initialNumbersExpanded: Boolean = false, expiredUpload: Boolean = false, invalidatedPreview: Boolean = false,
+    keepPrevious: (() -> Unit)? = null, modifyOptions: (() -> Unit)? = null,
+    showRecommendedFrame: Boolean = frame != null,
 ) {
     val issue = courtIssue(points)
-    val ready = !retrying && !submitting && current != null && image != null
+    val ready = !retrying && !submitting && current != null && image != null && !expiredUpload && !invalidatedPreview
     var numbersExpanded by rememberSaveable(current?.id) { mutableStateOf(initialNumbersExpanded) }
     FlowPage("球场标定", mock, back) {
         Text(name, style = MaterialTheme.typography.titleMedium)
@@ -206,18 +245,24 @@ internal fun CourtForm(
                 style = MaterialTheme.typography.bodySmall)
             current?.let { Text("代表帧 ${it.frame}", color = CourtGreen, style = MaterialTheme.typography.labelLarge) }
         }
+        modifyOptions?.let { BbaOutlinedButton(it, enabled = !submitting) { Text("修改分析参数") } }
         if (recovery != null) {
             MessageCard(recovery.reason ?: "原任务未通过球场标定，请重新确认四角。")
             BbaOutlinedButton(reselect, enabled = !submitting) { Text("更换录像") }
         }
-        if (retrying) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (retrying) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (current != null) Text("正在获取新代表帧，暂时保留当前画面和角点。", color = Muted)
+        }
         loadingError?.let {
             if (expiredUpload) MessageCard(it, "重新选择录像", reselect)
             else {
-                MessageCard(it, "重试此帧") { load(frame) }
+                MessageCard(it, "重试目标帧") { load(frame) }
                 if (!mock && frame != null) BbaOutlinedButton({ load(null) }) { Text("使用服务器推荐帧") }
+                keepPrevious?.let { use -> BbaOutlinedButton(use) { Text("继续使用原代表帧") } }
             }
         }
+        if (current == null) submitError?.let { MessageCard(it) }
         if (current != null && image != null) {
             if (recovery != null && current.id != recovery.request.previewId) {
                 Text("已获取新代表帧，请在当前画面重新核对四角。", color = Muted)
@@ -231,11 +276,11 @@ internal fun CourtForm(
                     OutlinedTextField(
                         inputFrame, { onFrameInput(it.filter(Char::isDigit).take(9)) },
                         Modifier.weight(1f), label = { Text(frameCount?.let { "帧号 0–${it - 1}" } ?: "帧号（从 0 开始）") }, singleLine = true,
-                        enabled = !submitting, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        enabled = !submitting && !expiredUpload, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
                     val selected = inputFrame.toIntOrNull()?.takeIf { it >= 0 && (frameCount == null || it < frameCount) }
                     BbaOutlinedButton({ selected?.let(load) },
-                        enabled = !submitting && selected != null && selected != current.frame) { Text("使用此帧") }
+                        enabled = !submitting && !expiredUpload && selected != null && selected != current.frame) { Text("使用此帧") }
                 }
             }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -243,20 +288,21 @@ internal fun CourtForm(
                 key(current.id, request, submitting) {
                     val courtImage = remember(image) { image.asImageBitmap() }
                     CourtEditor(courtImage, current.width, current.height, points, reset, canvasHeight) {
-                        if (!submitting) onPoints(it)
+                        if (ready) onPoints(it)
                     }
                 }
             }
             Text("轻点添角 · 拖动微调 · 双指缩放 · 空白处平移", color = Muted, style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton(resetView, enabled = !submitting, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("重置视图") }
-                TextButton({ onPoints(courtPoints(current.reference)) }, enabled = current.reference != null && !submitting,
+                TextButton({ onPoints(courtPoints(current.reference)) }, enabled = current.reference != null && ready,
                     contentPadding = PaddingValues(horizontal = 4.dp)) { Text("恢复推荐") }
-                TextButton({ onPoints(emptyList()) }, enabled = !submitting,
+                TextButton({ onPoints(emptyList()) }, enabled = ready,
                     contentPadding = PaddingValues(horizontal = 4.dp)) { Text("清空重画") }
             }
-            if (!mock && frame != null) TextButton({ load(null) }, enabled = !submitting) { Text("使用推荐帧") }
-            Text(if (confirmed) "四角已确认" else issue ?: "已标出 ${points.size}/4 个角点，请核对外边线。",
+            if (!mock && showRecommendedFrame) TextButton({ load(null) }, enabled = !submitting && !expiredUpload) { Text("使用推荐帧") }
+            Text(if (retrying) "获取完成前暂停标定提交" else if (invalidatedPreview || expiredUpload) "当前画面不可用于提交"
+                else if (confirmed) "四角已确认" else issue ?: "已标出 ${points.size}/4 个角点，请核对外边线。",
                 color = if (issue != null) MaterialTheme.colorScheme.error else CourtGreen,
                 style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -280,7 +326,7 @@ internal fun CourtForm(
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 values.forEachIndexed { column, point ->
                                     val index = row * 2 + column
-                                    TextButton({ editPoint(index) }, Modifier.weight(1f), enabled = !submitting,
+                                    TextButton({ editPoint(index) }, Modifier.weight(1f), enabled = ready,
                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                             Text("${CORNER_LABELS[index]} · 编辑", style = MaterialTheme.typography.labelMedium)
@@ -374,8 +420,8 @@ private suspend fun download(url: String, client: OkHttpClient): ResponseBody {
 }
 
 private suspend fun loadPreviewImage(preview: CourtPreview, client: OkHttpClient): Bitmap =
-    download(requireNotNull(preview.imageUrl), client).use { body ->
-        withContext(Dispatchers.IO) {
+    withContext(Dispatchers.IO) {
+        download(requireNotNull(preview.imageUrl), client).use { body ->
             var sample = 1
             while (maxOf(preview.width, preview.height) / sample > 2048) sample *= 2
             BitmapFactory.decodeStream(body.byteStream(), null, BitmapFactory.Options().apply { inSampleSize = sample })
@@ -384,8 +430,8 @@ private suspend fun loadPreviewImage(preview: CourtPreview, client: OkHttpClient
     }
 
 private suspend fun mockFrame(cache: File, preview: CourtPreview, fps: Double, client: OkHttpClient): Bitmap =
-    download(preview.mediaUrl, client).use { body ->
-        withContext(Dispatchers.IO) {
+    withContext(Dispatchers.IO) {
+        download(preview.mediaUrl, client).use { body ->
             if (fps <= 0 || !fps.isFinite()) throw ProtocolFailure()
             val demo = File.createTempFile("bba-demo-", ".mp4", cache)
             try {

@@ -63,11 +63,12 @@ internal data class MatchBaselines(
     val dataset: String, val revision: String, val players: Map<String, String>,
     val sources: List<MatchSource>, val records: List<BaselineRecord>,
 ) {
-    fun forPlayer(id: String) = records.filter { it.playerId == id && it.kind == "match" &&
-        it.k in setOf("keep", "create", "escape") && it.total >= 0 && it.success in 0..it.total }
-        .groupBy { it.matchId }
+    fun forPlayer(id: String) = records.baselineByMatch(id)
     fun source(matchId: String) = sources.singleOrNull { it.matchId == matchId }
 }
+
+internal fun List<BaselineRecord>.baselineByMatch(id: String) = filter { it.playerId == id && it.kind == "match" &&
+    it.k in setOf("keep", "create", "escape") && it.total >= 0 && it.success in 0..it.total }.groupBy { it.matchId }
 
 internal data class ReportIdentity(
     @param:Json(name = "analysis_id") val analysisId: String,
@@ -78,6 +79,12 @@ internal data class ReportIdentity(
     val rallies: List<RallyIdentity> = emptyList(),
     val changes: List<IdentityChange> = emptyList(),
     @param:Json(name = "unresolved_rallies") val unresolved: List<String> = emptyList(),
+    @param:Json(name = "match_id") val matchId: String? = null,
+    @param:Json(name = "source_id") val sourceId: String? = null,
+    val fps: Double? = null,
+    val method: String = "unavailable",
+    @param:Json(name = "profile_version") val profileVersion: Int = 0,
+    @param:Json(name = "match_confirmed") val matchConfirmed: Boolean = false,
 ) {
     fun matches(report: ReplayReport) = report.scope == "dual_side" && analysisId == report.id &&
         revision == report.revision && confirmed

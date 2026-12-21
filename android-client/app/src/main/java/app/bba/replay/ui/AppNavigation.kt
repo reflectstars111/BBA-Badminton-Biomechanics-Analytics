@@ -304,6 +304,8 @@ internal fun AppNavigation(
                 }
                 ReportScreen(id, reports, environment.mode, activity,
                     restored = resumeSnapshot,
+                    personalHistory = workflow?.takeIf { environment.mode.isReal },
+                    openRelatedReport = { peer -> nav.navigate("report/${Uri.encode(peer)}") },
                     onResumeSaved = { snapshot, debounceMs ->
                         // A departing destination may still receive an ON_STOP or onDispose callback.
                         // Its explicit back action has already saved the latest selection.

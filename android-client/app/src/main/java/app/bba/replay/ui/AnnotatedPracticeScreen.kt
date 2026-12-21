@@ -141,13 +141,15 @@ private fun choiceLabel(choice: AnnotatedChoice) = if (choice == AnnotatedChoice
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun PracticeClipPlayer(
+internal fun PracticeClipPlayer(
     key: PracticeClipKey, url: String, client: OkHttpClient, shotTimes: List<Long?>,
     onEnded: (PracticeClipKey) -> Unit, onAnswerRequired: (PracticeClipKey) -> Unit,
+    onMediaProblem: (PracticeClipKey, String?, Int?) -> Unit = { _, _, _ -> },
 ) {
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var retry by remember(key) { mutableIntStateOf(0) }
+    val playbackAttempt = retry
     val player = remember(key, url, client, retry) {
         ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(client)))
             .setAudioAttributes(movieAudioAttributes(), true).build()
@@ -155,8 +157,10 @@ private fun PracticeClipPlayer(
     var intent by remember(player) { mutableStateOf(false) }
     var ready by remember(player) { mutableStateOf(false) }
     var failure by remember(player) { mutableStateOf(false) }
+    var failureCode by remember(player) { mutableStateOf<String?>(null) }
     val ended by rememberUpdatedState(onEnded)
     val needsAnswer by rememberUpdatedState(onAnswerRequired)
+    val mediaProblem by rememberUpdatedState(onMediaProblem)
     DisposableEffect(player) {
         var active = true
         var actuallyPlayed = false
@@ -169,19 +173,19 @@ private fun PracticeClipPlayer(
                 ready = playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED
                 if (playbackState == Player.STATE_ENDED) {
                     intent = false
-                    if (active && actuallyPlayed && !key.reveal && player.duration > 0) ended(key)
+                    if (active && retry == playbackAttempt && actuallyPlayed && !key.reveal && player.duration > 0) ended(key)
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
-                if (!active) return
+                if (!active || retry != playbackAttempt) return
                 failure = true
                 val http = generateSequence<Throwable>(error) { it.cause }
                     .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-                if (key.reveal && http?.responseCode == 403) {
-                    val code = runCatching { moshi.adapter(FailureEnvelope::class.java)
-                        .fromJson(http.responseBody.decodeToString())?.error?.code }.getOrNull()
-                    if (code == "ANSWER_REQUIRED") needsAnswer(key)
-                }
+                val code = http?.let { response -> runCatching { moshi.adapter(FailureEnvelope::class.java)
+                    .fromJson(response.responseBody.decodeToString())?.error?.code }.getOrNull() }
+                failureCode = code
+                if (key.reveal && http?.responseCode == 403 && code == "ANSWER_REQUIRED") needsAnswer(key)
+                else mediaProblem(key, code, http?.responseCode)
             }
         }
         player.addListener(listener)
@@ -204,7 +208,8 @@ private fun PracticeClipPlayer(
         view.player = player
     } }, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9),
         onReset = null, onRelease = { it.player = null }, update = { it.player = player })
-    if (failure) MessageCard("片段暂时无法播放，请检查网络后重试。", "重试") { retry++ }
+    if (failure) MessageCard(if (failureCode == "CLIP_UNAVAILABLE") "服务端片段生成暂未成功，请重试。"
+        else "片段暂时无法播放，请检查网络后重试。", "重试") { retry++ }
     else {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button({

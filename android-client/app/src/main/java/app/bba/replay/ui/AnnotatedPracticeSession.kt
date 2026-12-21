@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 
 internal data class PracticeClipKey(
     val bank: String, val question: String, val slot: PracticeSlot, val generation: Int, val reveal: Boolean,
+    val personalScope: PersonalTrainingScope? = null,
 )
 private data class PendingVote(val bank: String, val question: String, val choice: AnnotatedChoice)
 

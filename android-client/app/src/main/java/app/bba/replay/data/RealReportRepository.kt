@@ -19,6 +19,7 @@ class RealReportRepository internal constructor(private val connection: RealConn
     private val base get() = connection.base
     override val mediaClient get() = connection.media
     internal val annotatedPractice = RealAnnotatedPracticeRepository(connection.base, connection.api, connection.media)
+    internal val personalTraining = RealPersonalTrainingRepository(connection.base, connection.api, connection.media)
     private val api = retrofit(base, connection.api).create(RealReportApi::class.java)
     private val reviewApi = retrofit(base, connection.api.newBuilder().retryOnConnectionFailure(false).build())
         .create(RealReviewApi::class.java)

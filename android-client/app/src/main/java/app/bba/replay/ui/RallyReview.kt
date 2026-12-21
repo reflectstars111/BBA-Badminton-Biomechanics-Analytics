@@ -32,7 +32,7 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
     initialContext: RallyReviewContext? = null, onContext: ((RallyReviewContext) -> RallyReviewContext) -> Unit = {},
     reviewPreview: Boolean = false, reviewAction: ((ReviewOp, String?, Long?) -> Unit)? = null,
     openPractice: (() -> Unit)? = null, browseRallyId: String? = null, onBrowseHandled: () -> Unit = {},
-    identity: ReportIdentity? = null) {
+    identity: ReportIdentity? = null, openPersonalPractice: (() -> Unit)? = null) {
     // The report owns the review selection. Previews without a report owner use local state.
     var previewContext by remember(report.id, report.revision, report.scope) {
         mutableStateOf(RallyReviewContext(panel = initialPanel).forReport(report))
@@ -66,6 +66,11 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
         }
     }
     Column(Modifier.fillMaxSize()) {
+        if (openPersonalPractice != null) {
+            BbaOutlinedButton(openPersonalPractice, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
+                Text("用本场练习")
+            }
+        }
         if (opposition || openPractice != null) SecondaryTabRow(selectedTabIndex = if (opposition) panel else 0) {
             (if (opposition) listOf("逐回合", "攻防转折") else listOf("逐回合")).forEachIndexed { index, text ->
                 Tab(panel == index, { changeContext { it.copy(panel = index) } }, text = { Text(text) },

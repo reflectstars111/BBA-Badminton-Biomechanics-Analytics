@@ -15,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +42,8 @@ internal fun ReportScreen(
     restored: ReportResume? = null,
     onResumeSaved: (ReportResume, Long) -> Unit,
     onResumeUnavailable: suspend () -> Unit,
+    personalHistory: WorkflowRepository? = null,
+    openRelatedReport: (String) -> Unit = {},
     back: () -> Unit,
 ) {
     val model: ReportViewModel = viewModel(key = id) { ReportViewModel(id, repository, mode) }
@@ -74,7 +77,14 @@ internal fun ReportScreen(
     var muted by rememberSaveable(id) { mutableStateOf(false) }
     var savedRevision by rememberSaveable(id) { mutableIntStateOf(report.revision) }
     var savedScope by rememberSaveable(id) { mutableStateOf(report.scope) }
-    var rallyContext by remember(id) { mutableStateOf(valid?.rally ?: RallyReviewContext()) }
+    val rallyState = if (mode.isReal) rememberSaveable(id, stateSaver = listSaver<RallyReviewContext, Any>(
+        save = { listOf(it.panel, it.rallyId.orEmpty(), it.side.orEmpty(), it.turnSide.orEmpty(), it.opener.orEmpty(), it.outcome?.name.orEmpty()) },
+        restore = { RallyReviewContext(it[0] as Int, (it[1] as String).ifBlank { null }, (it[2] as String).ifBlank { null },
+            (it[3] as String).ifBlank { null }, (it[4] as String).ifBlank { null },
+            TurnOutcome.entries.firstOrNull { outcome -> outcome.name == it[5] }) },
+    )) { mutableStateOf(valid?.rally ?: RallyReviewContext()) }
+    else remember(id) { mutableStateOf(valid?.rally ?: RallyReviewContext()) }
+    var rallyContext by rallyState
     var appliedReport by remember(id, repository) { mutableStateOf(report) }
     var appliedSequence by remember(id, repository) { mutableStateOf(state.update?.sequence) }
     var notice by remember(id) { mutableStateOf(when {
@@ -169,13 +179,17 @@ internal fun ReportScreen(
         else model.refresh()
     }
     val contextReport = appliedReport
+    val personalRepository = (repository as? RealReportRepository)?.personalTraining
+        ?.takeIf { mode.isReal && appliedReport.scope == "dual_side" && !appliedReport.localDemo && personalHistory != null }
+    var personalOpen by remember(appliedReport.id, appliedReport.revision, appliedReport.scope) { mutableStateOf(false) }
+    val reportUi = rememberSaveableStateHolder()
     var identity by remember(repository, appliedReport.id, appliedReport.revision, appliedReport.scope) {
         mutableStateOf<ReportIdentity?>(null)
     }
     var identityChecked by remember(repository, appliedReport.id, appliedReport.revision, appliedReport.scope) { mutableStateOf(false) }
-    LaunchedEffect(repository, appliedReport.id, appliedReport.revision, appliedReport.scope, tab) {
+    LaunchedEffect(repository, appliedReport.id, appliedReport.revision, appliedReport.scope, tab, personalOpen) {
         val real = repository as? RealReportRepository
-        if (tab == 1 && mode.isReal && appliedReport.scope == "dual_side" && real != null && !identityChecked) {
+        if (!personalOpen && tab == 1 && mode.isReal && appliedReport.scope == "dual_side" && real != null && !identityChecked) {
             try {
                 identity = real.annotatedPractice.identity(appliedReport.id).takeIf { it.matches(appliedReport) }
                 identityChecked = true
@@ -185,6 +199,18 @@ internal fun ReportScreen(
     }
     fun contextCurrent() = contextReport.id == appliedReport.id && contextReport.revision == appliedReport.revision &&
         contextReport.scope == appliedReport.scope
+    fun closePersonal() {
+        personalOpen = false
+        identity = null
+        identityChecked = false
+    }
+    if (personalOpen && personalRepository != null && personalHistory != null) {
+        BackHandler { closePersonal() }
+        PersonalTrainingScreen(appliedReport, personalRepository, personalHistory, ::closePersonal,
+            openPeerReport = { peer -> closePersonal(); saveBookmark(session.bookmark()); openRelatedReport(peer) })
+        return
+    }
+    reportUi.SaveableStateProvider("report-ui") {
     ReportPage(state.copy(report = appliedReport), repository.mediaClient, session, mode, tab, {
         if (contextCurrent() && tab != it) {
             tab = it
@@ -207,6 +233,13 @@ internal fun ReportScreen(
                 }
             }
         }, reviewPreview = previewReview, identity = identity,
+        openPersonalPractice = if (personalRepository != null && !state.loading && !state.reviewing) {
+            {
+                session.pause()
+                saveBookmark(session.bookmark())
+                personalOpen = true
+            }
+        } else null,
         reviewAction = if (reviewAvailable && state.reviewUnavailable == null && !state.reviewCheckRequired && !state.loading && !state.reviewing) {
             { op, rally, frame ->
                 session.pause()
@@ -215,6 +248,7 @@ internal fun ReportScreen(
         } else null) {
         ReplayVideoSurface(session, refreshing = state.loading,
             refreshReport = if (mode.isReal) ::refreshMedia else null, back = ::leaveReport, refreshError = state.error)
+    }
     }
     state.review?.let { editor ->
         ReviewEditorDialog(state.report ?: appliedReport, editor, state.loading || state.reviewing, state.reviewUnavailable,
@@ -249,6 +283,7 @@ internal fun ReportPage(
     rallyContext: RallyReviewContext? = null, onRallyContext: ((RallyReviewContext) -> RallyReviewContext) -> Unit = {},
     reviewPreview: Boolean = false, reviewAction: ((ReviewOp, String?, Long?) -> Unit)? = null,
     identity: ReportIdentity? = null,
+    openPersonalPractice: (() -> Unit)? = null,
     videoSurface: @Composable () -> Unit,
 ) {
     val report = state.report
@@ -463,7 +498,7 @@ internal fun ReportPage(
                                             practiceOpen = true
                                         }
                                     } else null, browseRallyId = browseRallyId, onBrowseHandled = { browseRallyId = null },
-                                    identity = identity)
+                                    identity = identity, openPersonalPractice = openPersonalPractice)
                                 2 -> CoachTab(report, state, session, ask, retry, switch, refresh, initialBodyItem,
                                     initialCoachClip, initialCoachOffsetPx, initialSide, onSideSelected)
                             }

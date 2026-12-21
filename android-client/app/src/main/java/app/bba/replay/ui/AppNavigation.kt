@@ -30,10 +30,32 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import app.bba.replay.BuildConfig
 import app.bba.replay.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
+
+// Owned by the current offline navigation composition, never by account recovery.
+internal class DemoReplayHistory private constructor(private val exampleIds: Set<String>) {
+    var recent by mutableStateOf<ReportResume?>(null)
+        private set
+
+    fun save(snapshot: ReportResume) {
+        if (snapshot.taskId in exampleIds) recent = snapshot
+    }
+
+    fun resume(id: String): ReportResume? = recent?.takeIf { it.taskId == id && id in exampleIds }
+
+    fun clear(id: String) {
+        if (recent?.taskId == id) recent = null
+    }
+
+    companion object {
+        fun create(mode: RunMode, exampleIds: Set<String>): DemoReplayHistory? =
+            if (BuildConfig.DEBUG && mode == RunMode.OFFLINE_DEMO) DemoReplayHistory(exampleIds.toSet()) else null
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,6 +80,9 @@ internal fun AppNavigation(
     val recovery = files?.recovery
     var draft by remember { mutableStateOf(AnalysisDraft(recovery = recovery)) }
     var recent by remember { mutableStateOf<ReportResume?>(null) }
+    val demoHistory = remember(environment) {
+        DemoReplayHistory.create(environment.mode, environment.localReportExamples.keys)
+    }
     var latest by remember { mutableStateOf<TaskSubmission?>(null) }
     var ready by remember { mutableStateOf(files == null) }
     var recoveryError by remember { mutableStateOf<String?>(null) }
@@ -103,6 +128,11 @@ internal fun AppNavigation(
         }
     }
     val nav = rememberNavController()
+    var openingResume by remember { mutableStateOf<ReportResume?>(null) }
+    fun openResume(snapshot: ReportResume) {
+        openingResume = snapshot
+        nav.navigate("report/${Uri.encode(snapshot.taskId)}?resume=true") { launchSingleTop = true }
+    }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route ?: "matches"
     var trainingAthlete by remember(training) { mutableStateOf<String?>(null) }
@@ -153,7 +183,7 @@ internal fun AppNavigation(
                             sessionNotice?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
                             logout?.let { TextButton(it) { Text("使用其他账号") } }
                         }
-                        if (recent != null) {
+                        if (environment.mode.isReal && recent != null) {
                             Button({
                                 scope.launch {
                                     try {
@@ -161,7 +191,7 @@ internal fun AppNavigation(
                                         if (nav.currentDestination?.route != "matches") return@launch
                                         if (latest != null) {
                                             recent = latest
-                                            nav.navigate("report/${Uri.encode(latest.taskId)}?resume=true") { launchSingleTop = true }
+                                            openResume(latest)
                                         } else recent = null
                                     } catch (cancelled: CancellationException) { throw cancelled }
                                     catch (_: Exception) { recoveryError = "无法读取上次复盘记录。" }
@@ -169,6 +199,12 @@ internal fun AppNavigation(
                             }, Modifier.fillMaxWidth()) {
                                 Text("继续上次复盘")
                             }
+                        }
+                        if (demoHistory?.recent != null) {
+                            Button({
+                                val saved = demoHistory.recent
+                                if (saved != null) demoHistory.resume(saved.taskId)?.let(::openResume)
+                            }, Modifier.fillMaxWidth()) { Text("继续上次复盘（本次演示）") }
                         }
                         if (draft.touched && !pending) {
                             Button({
@@ -249,14 +285,35 @@ internal fun AppNavigation(
             composable("report/{id}?resume={resume}", arguments = listOf(
                 navArgument("id") { type = NavType.StringType },
                 navArgument("resume") { type = NavType.BoolType; defaultValue = false },
-            )) {
-                val id = requireNotNull(it.arguments?.getString("id"))
-                val resumeSnapshot = remember(it) {
-                    recent?.takeIf { saved -> saved.taskId == id && it.arguments?.getBoolean("resume") == true }
+            )) { reportEntry ->
+                val id = requireNotNull(reportEntry.arguments?.getString("id"))
+                val resumeSnapshot = remember(reportEntry) {
+                    if (reportEntry.arguments?.getBoolean("resume") == true) {
+                        val chosen = openingResume?.takeIf { saved -> saved.taskId == id }
+                        if (demoHistory != null) demoHistory.resume(id)?.let { chosen ?: it }
+                        else if (environment.mode.isReal) chosen ?: recent?.takeIf { saved -> saved.taskId == id }
+                        else null
+                    } else null
                 }
                 ReportScreen(id, reports, environment.mode, activity,
-                    recovery = recovery?.report?.takeIf { environment.mode.isReal },
-                    restored = resumeSnapshot) {
+                    restored = resumeSnapshot,
+                    onResumeSaved = { snapshot, debounceMs ->
+                        // A departing destination may still receive an ON_STOP or onDispose callback.
+                        // Its explicit back action has already saved the latest selection.
+                        if (nav.currentBackStackEntry == reportEntry) {
+                            if (demoHistory != null) demoHistory.save(snapshot)
+                            else if (environment.mode.isReal) {
+                                recovery?.report?.saveAsync(snapshot, debounceMs)
+                                recent = snapshot
+                            }
+                        }
+                    },
+                    onResumeUnavailable = {
+                        if (nav.currentBackStackEntry == reportEntry) {
+                            demoHistory?.clear(id)
+                            if (environment.mode.isReal) recovery?.report?.clearIf { it.taskId == id }
+                        }
+                    }) {
                     nav.popBackStack()
                 }
             }

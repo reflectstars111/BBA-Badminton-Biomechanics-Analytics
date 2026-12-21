@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.util.AtomicFile
 import app.bba.replay.player.VideoTrack
+import app.bba.replay.player.ReplayBookmark
 import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonDataException
 import java.io.File
@@ -20,23 +21,33 @@ internal data class RallyReviewContext(
     val panel: Int = 0, val rallyId: String? = null, val side: String? = null,
     val turnSide: String? = null, val opener: String? = null, val outcome: TurnOutcome? = null,
 ) {
+    fun withTurnFilters(
+        turns: List<TurnEvidence>, side: String? = turnSide,
+        opener: String? = this.opener, outcome: TurnOutcome? = this.outcome,
+    ): RallyReviewContext = copy(
+        turnSide = side,
+        opener = opener?.takeIf { it in turns.openerChoices(side) },
+        outcome = outcome,
+    )
+
     fun forReport(report: ReplayReport): RallyReviewContext {
         val sides = report.availableSides()
         val opposition = report.canReviewOpposition()
         val validTurnSide = turnSide?.takeIf { opposition && it in sides }
-        val turns = if (opposition) report.turnEvidence().filter {
-            validTurnSide == null || it.side == validTurnSide
-        } else emptyList()
-        val validOpener = opener?.takeIf { label -> turns.any { (it.opener ?: "待核") == label } }
-        val byOpener = turns.filter { validOpener == null || (it.opener ?: "待核") == validOpener }
-        return copy(
+        val context = if (opposition) withTurnFilters(report.turnEvidence(), side = validTurnSide)
+            else copy(turnSide = null, opener = null, outcome = null)
+        return context.copy(
             panel = if (panel == 1 && opposition) 1 else 0,
             rallyId = rallyId?.takeIf { id -> report.rallies.singleOrNull { it.id == id }?.endMs() != null },
-            side = side?.takeIf { it in sides }, turnSide = validTurnSide, opener = validOpener,
-            outcome = outcome?.takeIf { result -> byOpener.any { it.outcome == result } },
+            side = side?.takeIf { it in sides },
         )
     }
 }
+
+internal fun TurnEvidence.openerLabel() = opener ?: "待核"
+
+internal fun List<TurnEvidence>.openerChoices(side: String?): List<String> =
+    filter { side == null || it.side == side }.map { it.openerLabel() }.distinct().filterNot { it == "全部" }
 
 internal data class ReportResume(
     val taskId: String,
@@ -61,6 +72,10 @@ internal data class ReportResume(
         rally = rally?.forReport(report),
     )
 }
+
+internal fun ReplayReport.resumeSnapshot(bookmark: ReplayBookmark, tab: Int, side: String?, rally: RallyReviewContext) =
+    ReportResume(id, revision, bookmark.track, bookmark.sourceMs, bookmark.analysisMs, tab,
+        side ?: availableSides().firstOrNull(), scope, rally)
 
 internal data class DraftRecord(
     val id: String,

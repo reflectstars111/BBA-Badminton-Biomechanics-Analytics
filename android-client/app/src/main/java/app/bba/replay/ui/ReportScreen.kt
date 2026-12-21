@@ -32,18 +32,23 @@ import app.bba.replay.data.*
 import app.bba.replay.player.*
 import okhttp3.OkHttpClient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.drop
 
 @Composable
 internal fun ReportScreen(
     id: String, repository: ReportRepository, mode: RunMode, activity: Activity,
-    recovery: RecoverySlot<ReportResume>? = null, restored: ReportResume? = null, back: () -> Unit,
+    restored: ReportResume? = null,
+    onResumeSaved: (ReportResume, Long) -> Unit,
+    onResumeUnavailable: suspend () -> Unit,
+    back: () -> Unit,
 ) {
     val model: ReportViewModel = viewModel(key = id) { ReportViewModel(id, repository, mode) }
     val state by model.state.collectAsStateWithLifecycle()
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     val report = state.report
     LaunchedEffect(state.unavailable) {
-        if (state.unavailable) try { recovery?.clearIf { it.taskId == id } }
+        if (state.unavailable) try { onResumeUnavailable() }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: java.io.IOException) { /* The report error is already visible. */ }
     }
@@ -92,13 +97,26 @@ internal fun ReportScreen(
         muted = bookmark.muted
         savedRevision = appliedReport.revision
         savedScope = appliedReport.scope
-        if (!appliedReport.localDemo) recovery?.saveAsync(ReportResume(appliedReport.id, appliedReport.revision, bookmark.track,
-            bookmark.sourceMs, bookmark.analysisMs, tab, side ?: appliedReport.availableSides().firstOrNull(), appliedReport.scope,
-            rallyContext), debounceMs)
+        if (!model.state.value.unavailable && (
+                mode.isReal && !appliedReport.localDemo ||
+                    BuildConfig.DEBUG && mode == RunMode.OFFLINE_DEMO && appliedReport.localDemo
+                )) onResumeSaved(appliedReport.resumeSnapshot(bookmark, tab, side, rallyContext), debounceMs)
     }
     val session = rememberReplaySession(appliedReport.sourceUrl, appliedReport.analysisVideoUrl, repository.mediaClient,
         initialBookmark, localDemo = appliedReport.localDemo, timeline = appliedReport.videoTimeline,
         sessionKey = id, onSave = { saveBookmark(it) })
+    val savePaused by rememberUpdatedState<() -> Unit>({ saveBookmark(session.bookmark()) })
+    LaunchedEffect(session) {
+        snapshotFlow { session.hasPlaybackIntent }.drop(1).collect { playing ->
+            if (!playing) savePaused()
+        }
+    }
+    fun leaveReport() {
+        session.pause()
+        saveBookmark(session.bookmark())
+        back()
+    }
+    BackHandler(!fullscreen, onBack = ::leaveReport)
     LaunchedEffect(session, state.loading, state.reviewing, state.update?.sequence) {
         if (state.loading || state.reviewing) {
             session.lockControls(true)
@@ -159,17 +177,20 @@ internal fun ReportScreen(
             saveBookmark(session.bookmark(), debounceMs = 250)
         }
     },
-        fullscreen, { fullscreen = !fullscreen }, back, model::ask, model::retry, model::changeSide, ::refreshReport,
+        fullscreen, { fullscreen = !fullscreen }, ::leaveReport, model::ask, model::retry, model::changeSide, ::refreshReport,
         resumeNotice = notice, initialSide = side, onSideSelected = {
             if (contextCurrent() && side != it) {
                 side = it
                 saveBookmark(session.bookmark(), debounceMs = 250)
             }
         }, rallyContext = rallyContext,
-        onRallyContext = {
-            if (contextCurrent() && rallyContext != it) {
-                rallyContext = it
-                saveBookmark(session.bookmark(), debounceMs = 250)
+        onRallyContext = { update ->
+            if (contextCurrent()) {
+                val next = update(rallyContext)
+                if (rallyContext != next) {
+                    rallyContext = next
+                    saveBookmark(session.bookmark())
+                }
             }
         }, reviewPreview = previewReview,
         reviewAction = if (reviewAvailable && state.reviewUnavailable == null && !state.reviewCheckRequired && !state.loading && !state.reviewing) {
@@ -179,7 +200,7 @@ internal fun ReportScreen(
             }
         } else null) {
         ReplayVideoSurface(session, refreshing = state.loading,
-            refreshReport = if (mode.isReal) ::refreshMedia else null, back = back, refreshError = state.error)
+            refreshReport = if (mode.isReal) ::refreshMedia else null, back = ::leaveReport, refreshError = state.error)
     }
     state.review?.let { editor ->
         ReviewEditorDialog(state.report ?: appliedReport, editor, state.loading || state.reviewing, state.reviewUnavailable,
@@ -211,7 +232,7 @@ internal fun ReportPage(
     initialCoachClip: String? = null,
     initialCoachOffsetPx: Int = 0,
     resumeNotice: String? = null, initialSide: String? = null, onSideSelected: (String?) -> Unit = {},
-    rallyContext: RallyReviewContext? = null, onRallyContext: (RallyReviewContext) -> Unit = {},
+    rallyContext: RallyReviewContext? = null, onRallyContext: ((RallyReviewContext) -> RallyReviewContext) -> Unit = {},
     reviewPreview: Boolean = false, reviewAction: ((ReviewOp, String?, Long?) -> Unit)? = null,
     videoSurface: @Composable () -> Unit,
 ) {

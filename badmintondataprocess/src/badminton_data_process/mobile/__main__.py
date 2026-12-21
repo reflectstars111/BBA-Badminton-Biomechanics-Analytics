@@ -13,6 +13,7 @@ def main():
     serve = commands.add_parser("serve")
     serve.add_argument("--port", type=int, default=8788)
     serve.add_argument("--host", default="127.0.0.1")
+    commands.add_parser("upload-worker", help="Verify and normalize completed multipart uploads")
     worker = commands.add_parser("worker")
     worker.add_argument("--once", action="store_true")
     account = commands.add_parser("create-user")
@@ -28,6 +29,10 @@ def main():
         from .api import create_app
 
         uvicorn.run(create_app(store), host=args.host, port=args.port, log_level="info")
+    elif args.command == "upload-worker":
+        from .transfers import work
+
+        work(store)
     elif args.command == "worker":
         from .worker import work
 

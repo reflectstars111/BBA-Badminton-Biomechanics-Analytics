@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException
 
-from . import identity, media, metadata, practice, reports, schemas, training, worker
+from . import identity, media, metadata, practice, reports, schemas, training, transfers, worker
 from .store import Problem, Store, digest, dump, missing, owned, uid
 
 Kind = Literal["uncut", "clipped"]
@@ -143,6 +143,8 @@ def create_app(store=None):
             limit = (
                 store.max_bytes + 65536 if request.url.path.rstrip("/") == "/api/v1/uploads" else 65536
             )
+            if request.method == "PUT" and re.fullmatch(r"/api/v1/transfers/[^/]+/parts/[^/]+/?",request.url.path):
+                limit = transfers.CHUNK
             length = request.headers.get("content-length", "")
             if not length.isdecimal() or len(length) > 18 or "transfer-encoding" in request.headers:
                 return error(request, Problem(411, "LENGTH_REQUIRED", "请求需携带 Content-Length。"))
@@ -199,6 +201,8 @@ def create_app(store=None):
         return {
             "status": "ok",
             "max_upload_bytes": store.max_bytes,
+            "max_resumable_bytes": transfers.MAX_SIZE,
+            "chunk_bytes": transfers.CHUNK,
             "retention_days": store.retention_days,
             "registration": store.registration,
         }
@@ -402,6 +406,7 @@ def create_app(store=None):
             return Response(status_code=416, headers={"Content-Range": f"bytes */{path.stat().st_size}"})
         return FileResponse(path, media_type=row["mime"])
 
+    transfers.mount(api, store, owner)
     practice.mount(api, store, owner)
     training.mount(api, store, owner, lambda: slot(decoders))
     app.include_router(api)

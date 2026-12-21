@@ -1,0 +1,15 @@
+[Unit]
+Description=BBA durable video assembly and normalization
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/bba-mobile/current/badmintondataprocess
+EnvironmentFile=%h/.local/share/bba-mobile/private/service.env
+ExecStart=%h/.local/share/bba-mobile/venv/bin/python -m badminton_data_process.mobile upload-worker
+Restart=always
+RestartSec=5
+UMask=0077
+Nice=5
+
+[Install]
+WantedBy=default.target

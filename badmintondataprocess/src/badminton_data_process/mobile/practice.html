@@ -16,7 +16,7 @@ form{max-width:430px;margin:7vh auto;padding:26px}input,form button{width:100%;m
 #vote{display:flex;gap:7px;margin:14px 0}#msg{color:#9a311d}#msg:empty{display:none}
 table{border-collapse:collapse;width:100%;text-align:left;margin:1em 0}td,th{border-bottom:1px solid #e5efea;padding:9px 3px}
 [hidden]{display:none!important}
-@media(max-width:620px){#clips{grid-template-columns:1fr}section{padding:12px}main{padding:12px}button{font-size:14px;padding:10px}#vote{position:sticky;bottom:0;background:#fff;padding:7px 0}video{max-height:27vh}}
+@media(max-width:620px){#clips{grid-template-columns:1fr}section{padding:12px}main{padding:12px}button{font-size:14px;padding:10px}#vote{position:static;background:#fff;padding:7px 0}video{max-height:27vh}}
 select{max-width:100%;min-width:0}#source,#peer{width:100%;margin:6px 0}#sides{max-height:36vh;overflow:auto}#sides label{padding:4px 0}summary{cursor:pointer;color:#00634d}#vote{flex-wrap:wrap}#vote button{white-space:nowrap;min-width:65px}#clips.single{grid-template-columns:1fr}#notice:empty{display:none}article{overflow-wrap:anywhere}
 </style>
 <main>
@@ -34,9 +34,9 @@ select{max-width:100%;min-width:0}#source,#peer{width:100%;margin:6px 0}#sides{m
 <section id="mapping" hidden><details><summary id="details"></summary>
 <p id="switches"></p><p id="candidates"></p>
 <div id="edit"><small>默认第一回合近端为选手 1。需要跨场对照时，两场填写相同的选手昵称，按真实场次分别命名。同场剪辑请填同一场次。</small>
-<input id="p1" aria-label="选手 1" placeholder="选手 1 昵称（选填）" maxlength="40">
-<input id="p2" aria-label="选手 2" placeholder="选手 2 昵称（选填）" maxlength="40">
-<input id="tag" aria-label="场次" placeholder="场次，例如 12 月训练赛第一场" maxlength="64">
+<label>选手 1<input id="p1" aria-label="选手 1" placeholder="选手 1 昵称（选填）" maxlength="40">
+</label><label>选手 2<input id="p2" aria-label="选手 2" placeholder="选手 2 昵称（选填）" maxlength="40">
+</label><label>场次<input id="tag" aria-label="场次" placeholder="场次，例如 12 月训练赛第一场" maxlength="64"></label>
 <div id="sides"></div><button id="save">保存选手及站位</button></div></details>
 <p id="notice"></p></section>
 <nav><button id="train" class="primary">第三拍预判</button><button id="stats">比赛基线</button></nav>
@@ -82,7 +82,9 @@ function tables(){
   const head=el('tr','');for(const h of ['指标','成功 / 样本','达成率'])head.append(el('th',h));t.append(head)
   for(const r of rows){const tr=el('tr','');for(const x of [{keep:'连续施压',create:'创造机会',escape:'守转攻'}[r.k],r.success+' / '+r.total,(100*r.success/r.total).toFixed(1)+'%'])tr.append(el('td',x));t.append(tr)}
   const ends=s.rallies.filter((r,i,l)=>!i||l[i-1].near!==r.near).map(r=>(r.game?'第'+r.game+'局':'回合 '+r.rally_id+' ')+(r.near===id?'近端':'远端'))
-  a.append(t,el('small','样本站位　'+ends.join(' → ')));$('tables').append(a)
+  if(rows.length)a.append(t)
+  if(ends.length)a.append(el('small','样本站位　'+ends.join(' → ')))
+  $('tables').append(a)
  }
 }
 $('player').onchange=tables
@@ -129,8 +131,8 @@ function settings(){
  $('note').textContent=p?'个人练习使用本次上传的连续击球证据，结果为系统估计，和公开标注题分开计分。':'数据来自 iLearn-Lab / FineBadminton-20K，标注规则用于项目组联调。'
  if(!p)return
  $('notice').textContent=[...card.reasons,card.windows+' 个有效三拍窗口'].join(' ')
- $('details').textContent=(p.method==='catalog'?'样本已核验':p.identity_confirmed?'已绑定选手':'本场估计')+' · '+p.rallies.length+' 个已关联回合 · '+p.changes.length+' 次换边'
- $('switches').textContent=p.changes.map(x=>(x.before_end_frame/p.fps).toFixed(1)+'–'+(x.after_start_frame/p.fps).toFixed(1)+' 秒间近端从 '+p.players[x.near_before]+' 换为 '+p.players[x.near_after]).join('；')
+ $('details').textContent=(p.method==='catalog'?'样本已核验':p.identity_confirmed?'已绑定选手':'本场估计')+' · '+p.rallies.length+' 个已关联回合 · '+(p.method==='catalog'?'源片':'本片')+p.changes.length+' 次换边'
+ $('switches').textContent=(p.changes.length&&p.method==='catalog'?'以下时间为原始整场录像时间。':'')+p.changes.map(x=>(x.before_end_frame/p.fps).toFixed(1)+'–'+(x.after_start_frame/p.fps).toFixed(1)+' 秒间近端从 '+p.players[x.near_before]+' 换为 '+p.players[x.near_after]).join('；')
  $('edit').hidden=['catalog','unavailable'].includes(p.method)
  $('p1').value=s.players?.[0]||'';$('p2').value=s.players?.[1]||'';$('tag').value=s.match
  const sides=new Map(p.rallies.map(r=>[r.rally_id,p.players[r.near]]))
@@ -158,6 +160,7 @@ async function load(){
  card=d;base=info
  $('work').hidden=false
  $('player').replaceChildren(...Object.entries(base.players).map(([k,v])=>new Option(v,k)))
+ if(id&&base.records.length)$('player').value=base.records[0].player_id
  $('player').hidden=!Object.keys(base.players).length
  settings();tables();tab(false);index=Math.max(0,card.questions.findIndex(q=>!q.result));await show()
 }

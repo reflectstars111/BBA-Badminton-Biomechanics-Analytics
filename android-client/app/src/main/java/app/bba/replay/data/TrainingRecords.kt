@@ -110,6 +110,42 @@ internal fun encodeTraining(athlete: TrainingAthlete): ByteArray =
         TrainingExchange(TRAINING_FORMAT, athlete.nickname, athlete.rows.filter { it.kind == "practice" })
     ).encodeToByteArray()
 
+// Moshi's compact JSON adds only a comma between row objects in the rows array.
+// Measure each row once, then encode and check each completed independent file.
+internal fun prepareTrainingExport(athlete: TrainingAthlete): List<ByteArray> {
+    val rows = athlete.rows.filter { it.kind == "practice" }
+    val envelopeSize = encodeTraining(athlete.copy(rows = emptyList())).size.toLong()
+    if (envelopeSize > TRAINING_IMPORT_LIMIT) {
+        throw TrainingInputError("训练昵称过长，JSON 文件头已超过 1,000,000 字节，无法导出。")
+    }
+    val rowAdapter = moshi.adapter(TrainingRow::class.java)
+    val files = mutableListOf<ByteArray>()
+    var start = 0
+    var size = envelopeSize
+
+    fun finish(end: Int) {
+        val bytes = encodeTraining(athlete.copy(rows = rows.subList(start, end)))
+        if (bytes.size > TRAINING_IMPORT_LIMIT) throw TrainingInputError("训练 JSON 超过导入上限，无法导出。")
+        files.add(bytes)
+    }
+
+    rows.forEachIndexed { index, row ->
+        val rowSize = rowAdapter.toJson(row).encodeToByteArray().size.toLong()
+        if (envelopeSize + rowSize > TRAINING_IMPORT_LIMIT) {
+            throw TrainingInputError("第 ${index + 1} 条自记单独导出仍超过 1,000,000 字节，请核对训练昵称及记录内容。")
+        }
+        val separator = if (index > start) 1 else 0
+        if (size + separator + rowSize > TRAINING_IMPORT_LIMIT) {
+            finish(index)
+            start = index
+            size = envelopeSize
+        }
+        size += rowSize + if (index > start) 1 else 0
+    }
+    finish(rows.size)
+    return files
+}
+
 internal fun decodeTraining(bytes: ByteArray, nickname: String): TrainingExchange {
     if (bytes.size > TRAINING_IMPORT_LIMIT) throw TrainingInputError("文件超过 1,000,000 字节导入上限。")
     fun invalid(): Nothing = throw TrainingInputError("请使用 BBA-drills-v1 训练 JSON，核对字段、日期和次数。")

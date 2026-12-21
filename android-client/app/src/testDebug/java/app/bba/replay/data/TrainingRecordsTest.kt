@@ -13,6 +13,64 @@ class TrainingRecordsTest {
         k: String = "keep", kind: String = "practice", scene: String = "网前多球") =
         TrainingRow(id, nickname, kind, k, day, scene, total, success)
 
+    @Test fun exportOrdinaryFileStaysSingleAndUsesExistingSerializer() {
+        val athlete = TrainingAthlete("a", nickname, listOf(row("one"), row("match", kind = "match"),
+            row("two", success = 0, k = "create")))
+        val files = prepareTrainingExport(athlete)
+        assertEquals(1, files.size)
+        assertArrayEquals(encodeTraining(athlete), files.single())
+        assertEquals(athlete.rows.filter { it.kind == "practice" }, decodeTraining(files.single(), nickname).rows)
+        assertTrue(decodeTraining(prepareTrainingExport(athlete.copy(rows = emptyList())).single(), nickname).rows.isEmpty())
+    }
+
+    @Test fun exportLargeChineseTrainingFileSplitsAndRestoresEveryRowInOrder() = runBlocking {
+        val rows = List(2100) { index ->
+            row("log-${index.toString().padStart(6, '0')}", success = (index % 11).toLong(),
+                k = TrainingGoal.entries[index % 3].key, scene = "球".repeat(140))
+        }
+        val athlete = TrainingAthlete("a", nickname, rows)
+        val original = encodeTraining(athlete)
+        assertTrue(original.size > TRAINING_IMPORT_LIMIT)
+        assertTrue(runCatching { decodeTraining(original, nickname) }.exceptionOrNull() is TrainingInputError)
+        val files = prepareTrainingExport(athlete)
+        assertEquals(2, files.size)
+        assertTrue(files.all { it.size in 1..TRAINING_IMPORT_LIMIT })
+        val decoded = files.map { decodeTraining(it, nickname) }
+        assertTrue(decoded.all { it.format == TRAINING_FORMAT && it.player == nickname && it.rows.isNotEmpty() })
+        assertEquals(rows, decoded.flatMap { it.rows })
+
+        val storage = MemoryTrainingStorage(TrainingDiary(athletes = listOf(athlete.copy(rows = emptyList()))))
+        val repository = TrainingRepository(storage)
+        var restored = repository.read()
+        for (exchange in decoded) {
+            val plan = prepareTrainingImport(restored, athlete.id, exchange)
+            assertEquals(0, plan.duplicates)
+            assertEquals(0, plan.conflicts)
+            restored = repository.applyImport(plan)
+        }
+        assertEquals(rows, restored.athlete(athlete.id).rows)
+        assertEquals(rows.size, restored.athlete(athlete.id).rows.map { it.id }.distinct().size)
+        val repeated = prepareTrainingImport(restored, athlete.id, decoded.last())
+        assertTrue(repeated.additions.isEmpty())
+        assertEquals(decoded.last().rows.size, repeated.duplicates)
+        println("Synthetic export: ${original.size} bytes, parts ${files.map { it.size }}, rows ${decoded.map { it.rows.size }}")
+    }
+
+    @Test fun exportAcceptsExactLimitButRejectsAnOversizedSingleRow() {
+        // The player name occurs in both the file envelope and the row.
+        val small = TrainingAthlete("a", "a", listOf(row("r").copy(player = "a")))
+        val extra = TRAINING_IMPORT_LIMIT - encodeTraining(small).size
+        val name = "a".repeat(1 + extra / 2)
+        val exactRow = small.rows.single().copy(id = "r" + "x".repeat(extra % 2), player = name)
+        val exact = small.copy(nickname = name, rows = listOf(exactRow))
+        val file = prepareTrainingExport(exact).single()
+        assertEquals(TRAINING_IMPORT_LIMIT, file.size)
+        assertEquals(listOf(exactRow), decodeTraining(file, name).rows)
+        val oversized = exact.copy(rows = listOf(exactRow.copy(id = exactRow.id + "x")))
+        val failure = runCatching { prepareTrainingExport(oversized) }.exceptionOrNull()
+        assertTrue(failure is TrainingInputError && failure.messageForUser.contains("单独导出"))
+    }
+
     @Test fun ratiosZeroAndStablePerAthleteGoalHistory() {
         val old = row("old")
         val latest = row("latest", "2026-12-20", 8)

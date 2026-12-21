@@ -27,6 +27,11 @@ import kotlinx.coroutines.*
 private data class TrainingEdit(val athleteId: String, val goal: TrainingGoal, val row: TrainingRow? = null)
 private data class TrainingDelete(val athlete: TrainingAthlete, val row: TrainingRow? = null)
 private data class ImportRequest(val diary: TrainingDiary, val athlete: TrainingAthlete)
+private data class ExportBatch(val athleteId: String, val files: List<ByteArray>, val saved: Int = 0) {
+    val nextNumber get() = saved + 1
+    val fileName get() = if (files.size == 1) "BBA-training.json"
+        else "BBA-training-part-$nextNumber-of-${files.size}.json"
+}
 
 private fun trainingError(error: Exception): String = when (error) {
     is TrainingInputError -> error.messageForUser
@@ -52,7 +57,10 @@ internal fun TrainingScreen(
     var importRequest by remember(repository) { mutableStateOf<ImportRequest?>(null) }
     var importPreview by remember(repository) { mutableStateOf<TrainingImport?>(null) }
     var exportConfirm by remember(repository) { mutableStateOf<TrainingAthlete?>(null) }
-    var exportRequest by remember(repository) { mutableStateOf<TrainingAthlete?>(null) }
+    var exportBatch by remember(repository) { mutableStateOf<ExportBatch?>(null) }
+    var exportRequest by remember(repository) { mutableStateOf<ExportBatch?>(null) }
+    var exportFeedback by remember(repository, selectedId) { mutableStateOf<String?>(null) }
+    val currentSelectedId by rememberUpdatedState(selectedId)
     val selected = diary?.athletes?.singleOrNull { it.id == selectedId }
 
     suspend fun load() {
@@ -124,34 +132,107 @@ internal fun TrainingScreen(
             }
         }
     }
+    fun stopExport(batch: ExportBatch, reason: String) {
+        if (exportBatch !== batch) return
+        exportBatch = null
+        exportRequest = null
+        busy = false
+        exportFeedback = "$reason 已保存 ${batch.saved}/${batch.files.size} 份。"
+    }
+
+    LaunchedEffect(selectedId) {
+        val batch = exportBatch
+        if (batch != null && batch.athleteId != selectedId && exportRequest == null && !busy) {
+            stopExport(batch, "训练者已切换，导出已取消。")
+        }
+    }
+
     val exportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         val request = exportRequest
         exportRequest = null
-        if (request == null || uri == null || !repository.isOpen) {
-            busy = false
+        if (request == null || exportBatch !== request) return@rememberLauncherForActivityResult
+        if (uri == null || !repository.isOpen || currentSelectedId != request.athleteId) {
+            stopExport(request, "导出已取消。")
             return@rememberLauncherForActivityResult
         }
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val bytes = encodeTraining(request)
+                    val bytes = request.files[request.saved]
                     ensureActive()
                     repository.requireOpen()
+                    if (currentSelectedId != request.athleteId) throw TrainingChanged()
                     val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException()
                     stream.use {
                         repository.requireOpen()
                         ensureActive()
+                        if (currentSelectedId != request.athleteId) throw TrainingChanged()
                         it.write(bytes)
                     }
                 }
-                notice = "已导出当前训练者的训练 JSON。"
+                repository.requireOpen()
+                if (currentSelectedId != request.athleteId || exportBatch !== request) {
+                    stopExport(request, "导出已取消。")
+                    return@launch
+                }
+                val next = request.copy(saved = request.saved + 1)
+                if (next.saved == next.files.size) {
+                    exportBatch = null
+                    exportFeedback = "已完成全部 ${next.files.size} 份训练 JSON 导出。"
+                } else {
+                    exportBatch = next
+                    exportFeedback = "已保存 ${next.saved}/${next.files.size} 份，可继续保存下一份。"
+                }
             } catch (cancelled: CancellationException) {
+                stopExport(request, "导出已取消。")
                 throw cancelled
             } catch (failure: Exception) {
-                error = trainingError(failure)
+                stopExport(request, "第 ${request.nextNumber} 份保存失败，已停止后续导出。")
             } finally {
                 busy = false
             }
+        }
+    }
+
+    fun saveExportPart(batch: ExportBatch) {
+        if (busy || exportBatch !== batch) return
+        if (!repository.isOpen || repository.demonstration || currentSelectedId != batch.athleteId) {
+            stopExport(batch, "导出已取消。")
+            return
+        }
+        exportFeedback = "正在保存第 ${batch.nextNumber}/${batch.files.size} 份…"
+        exportRequest = batch
+        busy = true
+        try { exportPicker.launch(batch.fileName) }
+        catch (_: Exception) { stopExport(batch, "无法打开另存文件选择器。") }
+    }
+
+    fun prepareExport(athlete: TrainingAthlete) {
+        if (busy || !repository.isOpen || repository.demonstration || currentSelectedId != athlete.id) return
+        exportConfirm = null
+        notice = null
+        error = null
+        exportFeedback = "正在准备导出文件…"
+        busy = true
+        scope.launch {
+            val files = try {
+                withContext(Dispatchers.IO) {
+                    repository.requireOpen()
+                    prepareTrainingExport(athlete)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                exportFeedback = trainingError(failure)
+                return@launch
+            } finally {
+                busy = false
+            }
+            if (!repository.isOpen || currentSelectedId != athlete.id) return@launch
+            val batch = ExportBatch(athlete.id, files)
+            exportBatch = batch
+            if (files.size == 1) saveExportPart(batch)
+            else exportFeedback = "训练记录超过单份上限，需分 ${files.size} 份导出。"
         }
     }
 
@@ -268,7 +349,11 @@ internal fun TrainingScreen(
                         Text("文件交换", style = MaterialTheme.typography.titleMedium)
                         if (repository.demonstration) Text("演示记录仅在本次会话中使用，文件导入与导出不可用。", color = Muted)
                         else {
-                            Text("使用 BBA-drills-v1 JSON，与昵称一致的 Web 训练记录交换。", color = Muted)
+                            Text("训练记录仅在本机保存。Web 端须先确认选手身份，选手名与训练昵称需完全一致，且不能为“对手”。比赛基线暂不导入。",
+                                color = Muted, style = MaterialTheme.typography.bodySmall)
+                            Text("BBA-drills-v1 JSON · 每份最多 1,000,000 字节，超限分批导出。",
+                                color = Muted, style = MaterialTheme.typography.bodySmall)
+                            exportFeedback?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodyMedium) }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton({
                                     importRequest = ImportRequest(requireNotNull(diary), athlete)
@@ -373,18 +458,20 @@ internal fun TrainingScreen(
 
     exportConfirm?.let { athlete ->
         AlertDialog(onDismissRequest = { exportConfirm = null }, title = { Text("导出训练 JSON") },
-            text = { Text("将导出 ${athlete.nickname} 的 ${athlete.rows.size} 条训练自记。文件包含训练昵称和场景，请自行选择保存位置。") },
+            text = { Text("将导出 ${athlete.nickname} 的 ${athlete.rows.count { it.kind == "practice" }} 条训练自记。文件包含训练昵称和场景，超出单份上限时会分批保存。") },
             confirmButton = {
-                TextButton({
-                    exportConfirm = null
-                    exportRequest = athlete
-                    notice = null
-                    error = null
-                    busy = true
-                    try { exportPicker.launch("BBA-training.json") }
-                    catch (_: Exception) { exportRequest = null; busy = false; error = "无法打开另存文件选择器。" }
-                }, enabled = !busy) { Text("选择保存位置") }
+                TextButton({ prepareExport(athlete) }, enabled = !busy) { Text("继续导出") }
             }, dismissButton = { TextButton({ exportConfirm = null }) { Text("取消") } })
+    }
+
+    exportBatch?.takeIf { it.files.size > 1 && !busy }?.let { batch ->
+        AlertDialog(onDismissRequest = { stopExport(batch, "已取消剩余导出。") },
+            title = { Text("训练记录需分批导出") },
+            text = { Text("共 ${batch.files.size} 份，已保存 ${batch.saved}/${batch.files.size} 份。每份均为可独立导入的标准训练 JSON，请依次选择保存位置。") },
+            confirmButton = { TextButton({ saveExportPart(batch) }) {
+                Text("保存第 ${batch.nextNumber}/${batch.files.size} 份")
+            } },
+            dismissButton = { TextButton({ stopExport(batch, "已取消剩余导出。") }) { Text("取消导出") } })
     }
 }
 

@@ -41,6 +41,9 @@ class Upload(BaseModel):
     duration_ms: int
     media_url: str
     retention_days: int
+    preparation_method: Literal["remux", "nvenc", "cpu"] | None = None
+    gpu_count: int | None = None
+    preparation_ms: int | None = None
 
 
 class Preview(BaseModel):

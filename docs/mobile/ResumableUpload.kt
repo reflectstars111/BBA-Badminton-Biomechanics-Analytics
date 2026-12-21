@@ -226,6 +226,7 @@ internal class ResumableUpload(base: HttpUrl, authenticated: OkHttpClient) {
         var row = retry { api.start(request) }
         val id = row.id
         var rounds = 0
+        var polls = 0
         var retryProcessing = row.state == "failed" && row.error == "PROCESSING_FAILED"
         while (true) {
             if (row.id != id || row.size != request.size || row.sha256 != request.sha256 ||
@@ -246,7 +247,7 @@ internal class ResumableUpload(base: HttpUrl, authenticated: OkHttpClient) {
                     }
                 }
                 "queued", "processing" -> {
-                    delay(5000)
+                    delay(if (polls++ < 5) 1000L else 5000L)
                     row = status(id)
                 }
                 "failed" -> {

@@ -6,7 +6,7 @@ import logging
 import os
 import shutil
 from pathlib import Path
-from time import sleep, time
+from time import monotonic, sleep, time
 from typing import Literal
 
 from fastapi import Depends, Header, Request
@@ -343,8 +343,13 @@ def mount(api, store, owner):
 
 
 def assemble(store, row):
+    started = monotonic()
     key = row["id"]
     folder = store.folder(key)
+    # The worker lock makes this upload exclusive. A killed encoder can leave a large scratch folder.
+    for scratch in folder.glob("prepare-*"):
+        if scratch.is_dir() and not scratch.is_symlink():
+            shutil.rmtree(scratch)
     raw = folder / "upload.bin"
     parts = folder / "parts"
     with store.connect() as db:
@@ -380,6 +385,7 @@ def assemble(store, row):
         info["known_clip"] = row["sha"]
     media_id = uid("m")
     info.update(
+        preparation_ms=round((monotonic() - started) * 1000),
         upload_id=key,
         file_name=row["name"],
         media_url="/api/v1/media/" + media_id,
@@ -443,4 +449,4 @@ def work(store):
                 cleanup(store)
                 sweep = time() + 3600
             if not process_next(store):
-                sleep(2)
+                sleep(0.5)

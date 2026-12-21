@@ -199,6 +199,7 @@ class Client:
         if s["state"] == "failed" and s["error_code"] == "PROCESSING_FAILED":
             s = self.call("POST", endpoint + "/complete", json={})
         rounds = 0
+        polls = 0
         last = None
         while s["state"] != "ready":
             if last != s["state"]:
@@ -220,7 +221,8 @@ class Client:
                     if exc.code != "MISSING_PARTS":
                         raise
             else:
-                time.sleep(5)
+                time.sleep(1 if polls < 5 else 5)
+                polls += 1
             s = self.call("GET", endpoint)
         if s["verified_sha256"] != sha:
             raise RuntimeError("Checksum mismatch")

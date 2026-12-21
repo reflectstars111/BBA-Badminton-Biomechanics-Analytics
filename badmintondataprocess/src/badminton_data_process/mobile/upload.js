@@ -234,7 +234,7 @@ async function sendMissing(signal, row, file) {
 
 async function monitor(signal, row, file) {
   const ep = "/transfers/" + row.transfer_id;
-  let repairs = 0;
+  let repairs = 0, polls = 0;
   $("name").textContent = row.file_name;
   $("go").textContent = "继续上传";
   while (true) {
@@ -251,7 +251,9 @@ async function monitor(signal, row, file) {
       for (const item of Array.from($("list").children)) {
         if (item.dataset.id === row.transfer_id) item.remove();
       }
-      message("上传完成，整文件校验通过。");
+      const method = {remux: "原画重封装", nvenc: (u.gpu_count || 1) + " 卡硬件转码", cpu: "软件转码"}[u.preparation_method];
+      const elapsed = Number.isFinite(u.preparation_ms) ? " · 服务端处理 " + (u.preparation_ms / 1000).toFixed(1) + " 秒" : "";
+      message("校验通过，可开始标定" + (method ? " · " + method : "") + elapsed);
       return;
     }
     if (row.state === "failed") throw new Error("处理失败 · " + row.error_code +
@@ -268,8 +270,8 @@ async function monitor(signal, row, file) {
       continue;
     }
     progress(row.size_bytes, row.size_bytes, "所有分片已接收 · " + mib(row.size_bytes));
-    message(row.state === "queued" ? "等待处理…" : "正在校验和转码，可稍后返回。");
-    await wait(5000, signal);
+    message(row.state === "queued" ? "等待处理…" : "正在校验并准备视频，可稍后返回。");
+    await wait(polls++ < 5 ? 1000 : 5000, signal);
     row = await call(signal, ep);
   }
 }

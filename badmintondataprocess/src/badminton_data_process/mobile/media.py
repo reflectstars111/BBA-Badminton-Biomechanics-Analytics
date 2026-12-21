@@ -15,14 +15,17 @@ from ..webui.court_annotation import (
     format_reference_points,
     preview_with_index,
 )
-from . import identity
+from . import identity, preparation
 from .store import Problem, dump, owned, uid
 
 FORMATS = {".mov": "mov", ".mp4": "mov", ".mkv": "matroska", ".avi": "avi"}
-MAX_SECONDS = 3 * 3600
+MAX_SECONDS = preparation.MAX_SECONDS
 
 
 def normalize(src, target, fmt):
+    accelerated = preparation.prepare(src, target, fmt)
+    if accelerated is not None:
+        return accelerated
     # Explicit demuxer prevents playlist/network inputs. Strip non-media tracks and metadata.
     # Large match videos are encoded by the separate, single-consumer upload worker.
     large = src.stat().st_size > 90 * 1024**2
@@ -89,7 +92,10 @@ def normalize(src, target, fmt):
             raise ValueError
     except (subprocess.SubprocessError, ValueError, cv2.error):
         raise Problem(422, "INVALID_VIDEO", "无法解码视频，或时长、尺寸、帧率超出支持范围。") from None
-    return dict(width=w, height=h, fps=hz, frame_count=n, duration_ms=round(1000 * n / hz))
+    return {
+        "width": w, "height": h, "fps": hz, "frame_count": n, "duration_ms": round(1000 * n / hz),
+        "preparation_method": "cpu", "gpu_count": 0,
+    }
 
 
 def ingest(store, owner, file):

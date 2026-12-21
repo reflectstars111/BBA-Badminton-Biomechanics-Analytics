@@ -38,6 +38,8 @@ def setup(tmp_path, monkeypatch):
             "fps": 30,
             "frame_count": 100,
             "duration_ms": 3333,
+            "preparation_method": "remux",
+            "gpu_count": 0,
         }
 
     monkeypatch.setattr(transfers.media, "normalize", normalize)
@@ -94,6 +96,10 @@ def test_resume_and_complete(setup):
     assert not transfers.process_next(store)
     d = c.post(path + "/complete", json={}).json()
     assert d["verified_sha256"] == meta["sha256"] and d["state"] == "ready"
+    assert (
+        d["upload"]["preparation_ms"] >= 0
+        and d["upload"]["preparation_method"] == "remux"
+    )
     assert c.post(URL, json=meta).json() == d
     assert c.get(d["upload"]["media_url"]).content == b"test"
     assert c.get(d["upload"]["media_url"], headers=B).status_code == 404

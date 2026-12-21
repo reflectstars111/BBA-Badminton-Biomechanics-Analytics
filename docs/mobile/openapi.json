@@ -6520,6 +6520,44 @@
           "retention_days": {
             "type": "integer",
             "title": "Retention Days"
+          },
+          "preparation_method": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "remux",
+                  "nvenc",
+                  "cpu"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preparation Method"
+          },
+          "gpu_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Count"
+          },
+          "preparation_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preparation Ms"
           }
         },
         "type": "object",

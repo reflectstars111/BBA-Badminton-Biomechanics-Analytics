@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第三拍预判 · BBA</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f4;color:#142e29;font:16px/1.55 system-ui,sans-serif}
+main{max-width:930px;margin:auto;padding:18px}header,nav,.line{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+header{border-bottom:1px solid #cbdad5;padding-bottom:14px}small,p{color:#48655e}small{font-size:14px}
+b{color:#00775b}h1{font-size:clamp(25px,4vw,34px);margin:.7em 0 .2em}h2{font-size:19px;margin:.5em 0}
+button,input,select{font:inherit;border:1px solid #c4d7d0;border-radius:10px;padding:10px 14px;color:inherit;background:white}
+button{font-weight:600;cursor:pointer}button.primary{color:#fff;background:#00634d;border-color:#00634d}button:disabled{opacity:.5;cursor:default}
+section,form,article{margin:14px 0;padding:17px;background:white;border:1px solid #dce7e0;border-radius:15px}
+form{max-width:430px;margin:7vh auto;padding:26px}input,form button{width:100%;margin:6px 0 14px}nav{margin:15px 0}nav button,#vote button{flex:1}
+#clips{display:grid;grid-template-columns:1fr 1fr;gap:12px}video{display:block;width:100%;aspect-ratio:16/9;background:#0a1e18;border-radius:9px;margin:6px 0}
+#vote{display:flex;gap:7px;margin:14px 0}#msg{color:#9a311d}#msg:empty{display:none}
+table{border-collapse:collapse;width:100%;text-align:left;margin:1em 0}td,th{border-bottom:1px solid #e5efea;padding:9px 3px}
+[hidden]{display:none!important}
+@media(max-width:620px){#clips{grid-template-columns:1fr}section{padding:12px}main{padding:12px}button{font-size:14px;padding:10px}#vote{position:sticky;bottom:0;background:#fff;padding:7px 0}video{max-height:27vh}}
+</style>
+<main>
+<header><strong><b>BBA</b>　羽毛球战术训练</strong><button id="out" hidden>退出登录</button></header>
+<p id="msg" role="alert"></p>
+<form id="login"><small>独立场次对照练习</small><h1>第三拍，谁更主动？</h1>
+<p>用团队账号登录，对照安赛龙与雷兰曦两场比赛的真实回合。</p>
+<label>账号<input id="name" required autocomplete="username"></label>
+<label>密码<input id="pass" required type="password" autocomplete="current-password"></label>
+<button class="primary">进入训练</button></form>
+<div id="app" hidden>
+<nav><button id="train" class="primary">第三拍预判</button><button id="stats">比赛基线</button></nav>
+<section id="quiz">
+<div class="line"><select id="which" aria-label="选择题目"></select><b id="score"></b></div>
+<h2 id="title"></h2><p id="hint"></p>
+<div id="clips"></div>
+<div id="vote"><button class="primary" data-v="A">A 更主动</button><button class="primary" data-v="B">B 更主动</button><button data-v="UNSURE">待核</button></div>
+<div class="line"><button id="retry">重新加载</button><button id="next">下一题 →</button></div>
+</section>
+<section id="base" hidden><div class="line"><h2>比赛基线</h2><select id="player" aria-label="选择选手"></select></div>
+<div id="tables"></div>
+<p>连续施压看施压后第三拍能否继续主动。创造机会看均势或受压起手能否使对手受压。守转攻看受压起手后第三拍能否转为主动。</p>
+<small>统计覆盖经核对的标注回合。分母为符合各项条件的三拍窗口数，窗口可以重叠。不同场次分开统计。</small>
+</section>
+<small>数据来自 iLearn-Lab / FineBadminton-20K。主动权按击球类型与战术标签估计，计分反映与参考判断的一致性。供项目组联调。</small>
+</div></main>
+<script>
+const $=id=>document.getElementById(id), buttons=[...document.querySelectorAll('[data-v]')]
+let token='',card,base,index=0,epoch=0,urls=[],seen=new Set(),busy=false
+function message(e){$('msg').textContent=e.message||String(e)}
+function el(tag,text){const n=document.createElement(tag);n.textContent=text;return n}
+function clearMedia(){epoch++;urls.forEach(u=>URL.revokeObjectURL(u));urls=[];$('clips').replaceChildren()}
+function reset(){token='';card=base=null;clearMedia();$('app').hidden=$('out').hidden=true;$('login').hidden=false;$('login').reset();$('tables').replaceChildren();$('msg').textContent=''}
+async function api(path,body,media=false){
+ const headers=token?{Authorization:'Bearer '+token}:{}
+ if(body)headers['Content-Type']='application/json'
+ const r=await fetch(path,{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error'})
+ if(!r.ok){if(r.status===401)reset();throw Error((await r.json().catch(()=>null))?.error?.message||'连接失败，请重新加载')}
+ if(r.status!==204)return media?r.blob():r.json()
+}
+function tab(stats){$('base').hidden=!stats;$('quiz').hidden=stats;$('train').className=stats?'':'primary';$('stats').className=stats?'primary':'';document.querySelectorAll('video').forEach(v=>v.pause())}
+$('train').onclick=()=>tab(false);$('stats').onclick=()=>tab(true)
+function tables(){
+ const id=$('player').value
+ $('tables').replaceChildren()
+ for(const s of base.sources){
+  const rows=base.records.filter(r=>r.match_id===s.match_id&&r.player_id===id)
+  const a=el('article',''),t=el('table','')
+  a.append(el('b',s.event+' · '+s.day),el('div',s.rallies.length+' 个回合 · 对阵 '+base.players[Object.keys(base.players).find(k=>k!==id)]))
+  const head=el('tr','');for(const h of ['指标','成功 / 样本','达成率'])head.append(el('th',h));t.append(head)
+  for(const r of rows){const tr=el('tr','');for(const x of [{keep:'连续施压',create:'创造机会',escape:'守转攻'}[r.k],r.success+' / '+r.total,(100*r.success/r.total).toFixed(1)+'%'])tr.append(el('td',x));t.append(tr)}
+  const ends=s.rallies.filter((r,i,l)=>!i||l[i-1].near!==r.near).map(r=>'第'+r.game+'局'+(r.near===id?'近端':'远端'))
+  a.append(t,el('small','样本站位　'+ends.join(' → ')));$('tables').append(a)
+ }
+}
+$('player').onchange=tables
+function lock(){buttons.forEach(b=>b.disabled=busy||seen.size!==2)}
+async function show(){
+ clearMedia();const version=epoch;seen=new Set();lock()
+ $('msg').textContent=''
+ const q=card.questions[index],r=q.result
+ $('which').replaceChildren(...card.questions.map((p,i)=>new Option('第 '+(i+1)+' / '+card.questions.length+' 题'+(p.result?' · 已答':''),i)))
+ $('which').value=index
+ $('score').textContent='答对 '+card.correct+' / '+card.counted+'　待核 '+card.skipped
+ $('title').textContent=card.players[q.player_id]+'（'+(q.side==='near'?'近端':'远端')+'）哪一段第三拍更主动？'
+ $('hint').textContent=r?(r.correct===null?'待核，不计分':r.correct?'判断一致':'再看一次第三拍')+' · 参考答案 '+r.answer+'，已解锁完整片段。':'分别播完两段再选择。可以反复看前两拍，每题首次提交后锁定。'
+ $('vote').hidden=!!r
+ await Promise.all((r?r.clips:q.clips).map(async c=>{
+  const box=el('div',''),title=el('b',c.slot),v=el('video','')
+  box.append(title,v);$('clips').append(box);v.controls=true;v.playsInline=true;v.muted=true
+  if(r){title.textContent+=' · '+base.sources.find(s=>s.match_id===c.match_id).event;box.append(el('small',c.strokes.map((s,i)=>s+'（'+c.levels[i]+'）').join(' → ')))}
+  v.onended=()=>{if(version===epoch&&!r){seen.add(c.slot);title.textContent=c.slot+' · 已看';lock()}}
+  const data=await api(c.replay_url||c.preview_url,null,true)
+  if(version!==epoch)return
+  v.src=URL.createObjectURL(data);urls.push(v.src)
+ }))
+}
+const root='/api/v1/practice'
+$('login').onsubmit=async e=>{
+ e.preventDefault();const b=$('login').querySelector('button');b.disabled=true
+ try{
+  token=(await api('/api/v1/auth/login',{username:$('name').value,password:$('pass').value})).access_token
+  $('pass').value='';$('out').hidden=false
+  ;[card,base]=await Promise.all([api(root),api(root+'/baselines')])
+  if(!token)return
+  $('app').hidden=false;$('login').hidden=true
+  $('player').replaceChildren(...Object.entries(base.players).map(([k,v])=>new Option(v,k)))
+  tables();tab(false);index=Math.max(0,card.questions.findIndex(q=>!q.result));await show()
+ }catch(e){message(e)}finally{b.disabled=false}
+}
+$('which').onchange=()=>{index=Number($('which').value);show().catch(message)}
+$('next').onclick=()=>{index=(index+1)%card.questions.length;show().catch(message)}
+$('retry').onclick=async()=>{try{card=await api(root);await show()}catch(e){message(e)}}
+for(const b of buttons)b.onclick=async()=>{
+ if(busy||seen.size!==2)return
+ busy=true;lock();const session=token
+ try{const updated=await api(root+'/'+card.questions[index].id+'/answer',{choice:b.dataset.v});if(token===session){card=updated;await show()}}
+ catch(e){message(e)}finally{busy=false;lock()}
+}
+$('out').onclick=async()=>{try{await api('/api/v1/auth/logout',{})}catch(e){message(e)}finally{reset()}}
+</script>
+</html>

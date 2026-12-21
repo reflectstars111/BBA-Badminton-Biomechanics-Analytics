@@ -11,6 +11,7 @@ from imageio_ffmpeg import get_ffmpeg_exe
 
 from ..webui.coach_media import capture_check, metadata
 from ..webui.court_annotation import apply_manual_annotation, format_reference_points, preview_with_index
+from . import identity
 from .store import Problem, dump, owned, uid
 
 FORMATS = {".mov": "mov", ".mp4": "mov", ".mkv": "matroska", ".avi": "avi"}
@@ -101,6 +102,10 @@ def ingest(store, owner, file):
             shutil.copyfileobj(file.file, out, 1024**2)
         video = folder / "source.mp4"
         info = normalize(raw, video, fmt)
+        if raw.stat().st_size in identity.SIZES:
+            key_hash = identity.sha(raw)
+            if key_hash in identity.CLIPS:
+                info["known_clip"] = key_hash
         raw.unlink()
         info.update(
             upload_id=upload,

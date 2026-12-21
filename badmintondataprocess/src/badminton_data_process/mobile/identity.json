@@ -1,0 +1,119 @@
+{
+  "9901f867ed9e46a1232069513130a5ceba6e68ec0cbb50c88c844644bade4dc9": {
+    "size": 1778796,
+    "source_id": "27f854f124195dfdb2bd686d84bc45b00bc26fe6072e3e347fe6b5468b029800",
+    "match_id": "native4-v1",
+    "near": "an-se-young",
+    "far": "wang-zhi-yi",
+    "players": {
+      "an-se-young": "安洗莹",
+      "wang-zhi-yi": "王祉怡"
+    },
+    "start": 44454,
+    "end": 44952,
+    "changes": [
+      {
+        "before_end_frame": 72180,
+        "after_start_frame": 76194,
+        "near_before": "an-se-young",
+        "near_after": "wang-zhi-yi"
+      }
+    ]
+  },
+  "3977be7964f700e1a6733967e5a8634ba359c8af8654c52020c99acfa10dbfa8": {
+    "size": 7963849,
+    "source_id": "27f854f124195dfdb2bd686d84bc45b00bc26fe6072e3e347fe6b5468b029800",
+    "match_id": "native4-v1",
+    "near": "an-se-young",
+    "far": "wang-zhi-yi",
+    "players": {
+      "an-se-young": "安洗莹",
+      "wang-zhi-yi": "王祉怡"
+    },
+    "start": 44400,
+    "end": 45750,
+    "changes": [
+      {
+        "before_end_frame": 72180,
+        "after_start_frame": 76194,
+        "near_before": "an-se-young",
+        "near_after": "wang-zhi-yi"
+      }
+    ]
+  },
+  "fd83c8d86054505a566a2dda5cf242a574d010f6de4bfbff91cbe2151bff1c04": {
+    "size": 1721167,
+    "source_id": "693fb6324a158ed905be019f7703ee9db38031aace1a1e3393efd5b3decaaaf7",
+    "match_id": "native4-v2",
+    "near": "kodai-naraoka",
+    "far": "alex-lanier",
+    "players": {
+      "kodai-naraoka": "奈良冈功大",
+      "alex-lanier": "拉尼尔"
+    },
+    "start": 66876,
+    "end": 67266,
+    "changes": [
+      {
+        "before_end_frame": 55542,
+        "after_start_frame": 60054,
+        "near_before": "alex-lanier",
+        "near_after": "kodai-naraoka"
+      }
+    ]
+  },
+  "94354e6b3580981de7c65c8178f3c5463a3d095a8b576edbd37b151184263226": {
+    "size": 1694575,
+    "source_id": "ea929518446c6f95127766674a8662bf256c32ded1146ff6aad29184397d80b9",
+    "match_id": "native4-v3",
+    "near": "pornpawee-chochuwong",
+    "far": "akane-yamaguchi",
+    "players": {
+      "pornpawee-chochuwong": "李美妙",
+      "akane-yamaguchi": "山口茜"
+    },
+    "start": 66108,
+    "end": 66570,
+    "changes": [
+      {
+        "before_end_frame": 41844,
+        "after_start_frame": 46638,
+        "near_before": "akane-yamaguchi",
+        "near_after": "pornpawee-chochuwong"
+      }
+    ]
+  },
+  "2d5bb5077d68fa5ce366bbd4a2b3510844784b3527f41e59d6df9021b38a25a8": {
+    "size": 1378045,
+    "source_id": "0e2b14e58f6897228d71aef6653b78a19ade30649647156569a6f514648c56fa",
+    "match_id": "native4-v4",
+    "near": "kunlavut-vitidsarn",
+    "far": "lin-chun-yi",
+    "players": {
+      "kunlavut-vitidsarn": "昆拉武特",
+      "lin-chun-yi": "林俊易"
+    },
+    "start": 13116,
+    "end": 13590,
+    "changes": [
+      {
+        "before_end_frame": 41436,
+        "after_start_frame": 44508,
+        "near_before": "kunlavut-vitidsarn",
+        "near_after": "lin-chun-yi"
+      },
+      {
+        "before_end_frame": 85728,
+        "after_start_frame": 88932,
+        "near_before": "lin-chun-yi",
+        "near_after": "kunlavut-vitidsarn"
+      },
+      {
+        "before_end_frame": 108816,
+        "after_start_frame": 110802,
+        "near_before": "kunlavut-vitidsarn",
+        "near_after": "lin-chun-yi"
+      }
+    ]
+  }
+}

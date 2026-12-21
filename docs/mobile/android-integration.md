@@ -1,4 +1,8 @@
-# Android 0.4.0 真实联调指南
+# Android 真实联调指南
+
+0.9.3+ 新增[真实预判、选手换边及比赛基线](practice.md)。可以先用手机访问[在线练习](https://bba-api.reflectstars.dev/api/v1/practice/play)。登录后先看两段、再作答解锁第三拍。普通报告单独读取 `GET analyses/{id}/identity`，切勿从近远端直接推断选手身份。
+
+竞赛联网构建可在 android-client 运行 `.\gradlew.bat :app:assembleRelease "-PbbaReleaseApiUrl=https://bba-api.reflectstars.dev/api/v1/"`，由团队签名并真机验收。当前联调与竞赛配置共用服务。
 
 ## 连接与验收
 

@@ -71,6 +71,10 @@ CREATE TABLE IF NOT EXISTS jobs (
  stage TEXT, progress REAL, eta INTEGER, reason TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL,
  attempt INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0, report TEXT,
  actions TEXT NOT NULL DEFAULT '[]', UNIQUE(owner,idem));
+CREATE TABLE IF NOT EXISTS practice_progress (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ question TEXT NOT NULL, previews INTEGER NOT NULL DEFAULT 0,
+ choice TEXT CHECK(choice IN ('A','B','UNSURE')), PRIMARY KEY(owner,question));
 CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(status,created);
 CREATE INDEX IF NOT EXISTS jobs_history ON jobs(owner,created,id);
 """

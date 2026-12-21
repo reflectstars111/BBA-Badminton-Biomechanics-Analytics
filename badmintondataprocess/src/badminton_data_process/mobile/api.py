@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException
 
-from . import media, metadata, reports, schemas, worker
+from . import identity, media, metadata, practice, reports, schemas, worker
 from .store import Problem, Store, digest, dump, missing, owned, uid
 
 Kind = Literal["uncut", "clipped"]
@@ -341,6 +341,13 @@ def create_app(store=None):
     def report(job=Depends(finished)):
         return Response(job["report"], media_type="application/json")
 
+    @api.get("/analyses/{id}/identity", response_model=identity.IdentityMap)
+    def identities(job=Depends(finished)):
+        with store.connect() as db:
+            upload = owned(db, "uploads", job["upload"], job["owner"])
+        return identity.identify(json.loads(job["report"]), json.loads(upload["info"]),
+                                 store.folder(job["upload"]) / "source.mp4")
+
     @api.get("/analyses/{id}/seek", response_model=schemas.Seek)
     def seek(from_track: Literal["source", "analysis"], time_ms: int = Query(ge=0),
              job=Depends(finished)):
@@ -397,5 +404,6 @@ def create_app(store=None):
             return Response(status_code=416, headers={"Content-Range": f"bytes */{path.stat().st_size}"})
         return FileResponse(path, media_type=row["mime"])
 
+    practice.mount(api, store, owner)
     app.include_router(api)
     return app

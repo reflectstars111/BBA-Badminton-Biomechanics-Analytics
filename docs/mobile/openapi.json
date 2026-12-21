@@ -1388,6 +1388,120 @@
         }
       }
     },
+    "/api/v1/analyses/{id}/identity": {
+      "get": {
+        "summary": "Identities",
+        "operationId": "identities_api_v1_analyses__id__identity_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityMap"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        }
+      }
+    },
     "/api/v1/analyses/{id}/seek": {
       "get": {
         "summary": "Seek",
@@ -1994,6 +2108,475 @@
           }
         }
       }
+    },
+    "/api/v1/practice/baselines": {
+      "get": {
+        "summary": "Baselines",
+        "operationId": "baselines_api_v1_practice_baselines_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Baselines"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request Entity Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/practice": {
+      "get": {
+        "summary": "Questions",
+        "operationId": "questions_api_v1_practice_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Scorecard"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request Entity Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/practice/{qid}/answer": {
+      "post": {
+        "summary": "Answer",
+        "operationId": "answer_api_v1_practice__qid__answer_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "qid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Qid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Vote"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Scorecard"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        }
+      }
+    },
+    "/api/v1/practice/{qid}/clips/{slot}/{part}": {
+      "get": {
+        "summary": "Video",
+        "operationId": "video_api_v1_practice__qid__clips__slot___part__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "qid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Qid"
+            }
+          },
+          {
+            "name": "slot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "A",
+                "B"
+              ],
+              "type": "string",
+              "title": "Slot"
+            }
+          },
+          {
+            "name": "part",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "preview",
+                "replay"
+              ],
+              "type": "string",
+              "title": "Part"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "video/mp4": {}
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "206": {
+            "description": "Byte range"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2252,6 +2835,53 @@
         ],
         "title": "Answer"
       },
+      "Baselines": {
+        "properties": {
+          "bank_id": {
+            "type": "string",
+            "title": "Bank Id"
+          },
+          "dataset": {
+            "type": "string",
+            "title": "Dataset"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "players": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Players"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/Record"
+            },
+            "type": "array",
+            "title": "Records"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bank_id",
+          "dataset",
+          "revision",
+          "players",
+          "sources",
+          "records"
+        ],
+        "title": "Baselines"
+      },
       "Card": {
         "properties": {
           "side": {
@@ -2305,6 +2935,34 @@
           "tendencies"
         ],
         "title": "Card"
+      },
+      "Change": {
+        "properties": {
+          "before_end_frame": {
+            "type": "integer",
+            "title": "Before End Frame"
+          },
+          "after_start_frame": {
+            "type": "integer",
+            "title": "After Start Frame"
+          },
+          "near_before": {
+            "type": "string",
+            "title": "Near Before"
+          },
+          "near_after": {
+            "type": "string",
+            "title": "Near After"
+          }
+        },
+        "type": "object",
+        "required": [
+          "before_end_frame",
+          "after_start_frame",
+          "near_before",
+          "near_after"
+        ],
+        "title": "Change"
       },
       "Chart": {
         "properties": {
@@ -2362,6 +3020,36 @@
           "metric"
         ],
         "title": "Chart"
+      },
+      "Clip": {
+        "properties": {
+          "slot": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B"
+            ],
+            "title": "Slot"
+          },
+          "preview_url": {
+            "type": "string",
+            "title": "Preview Url"
+          },
+          "first_two_ms": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "First Two Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slot",
+          "preview_url",
+          "first_two_ms"
+        ],
+        "title": "Clip"
       },
       "Credentials": {
         "properties": {
@@ -2586,6 +3274,91 @@
         ],
         "title": "Identity"
       },
+      "IdentityMap": {
+        "properties": {
+          "analysis_id": {
+            "type": "string",
+            "title": "Analysis Id"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "identity_confirmed": {
+            "type": "boolean",
+            "title": "Identity Confirmed",
+            "default": false
+          },
+          "scoring_allowed": {
+            "type": "boolean",
+            "title": "Scoring Allowed",
+            "default": false
+          },
+          "match_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match Id"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          },
+          "fps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fps"
+          },
+          "players": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Players",
+            "default": {}
+          },
+          "rallies": {
+            "items": {
+              "$ref": "#/components/schemas/RallyIdentity"
+            },
+            "type": "array",
+            "title": "Rallies",
+            "default": []
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/Change"
+            },
+            "type": "array",
+            "title": "Changes",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "analysis_id",
+          "revision"
+        ],
+        "title": "IdentityMap"
+      },
       "Initiative": {
         "properties": {
           "eligibility": {
@@ -2700,6 +3473,44 @@
         ],
         "title": "Login"
       },
+      "Mapping": {
+        "properties": {
+          "rally_id": {
+            "type": "string",
+            "title": "Rally Id"
+          },
+          "game": {
+            "type": "integer",
+            "title": "Game"
+          },
+          "near": {
+            "type": "string",
+            "title": "Near"
+          },
+          "far": {
+            "type": "string",
+            "title": "Far"
+          },
+          "start_frame": {
+            "type": "integer",
+            "title": "Start Frame"
+          },
+          "end_frame": {
+            "type": "integer",
+            "title": "End Frame"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rally_id",
+          "game",
+          "near",
+          "far",
+          "start_frame",
+          "end_frame"
+        ],
+        "title": "Mapping"
+      },
       "Player": {
         "properties": {
           "side": {
@@ -2777,6 +3588,57 @@
           "reason"
         ],
         "title": "Player"
+      },
+      "PracticeQuestion": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "player_id": {
+            "type": "string",
+            "title": "Player Id"
+          },
+          "opponent_id": {
+            "type": "string",
+            "title": "Opponent Id"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "near",
+              "far"
+            ],
+            "title": "Side"
+          },
+          "clips": {
+            "items": {
+              "$ref": "#/components/schemas/Clip"
+            },
+            "type": "array",
+            "title": "Clips"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Result"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "player_id",
+          "opponent_id",
+          "side",
+          "clips",
+          "result"
+        ],
+        "title": "PracticeQuestion"
       },
       "Preview": {
         "properties": {
@@ -2958,6 +3820,39 @@
         ],
         "title": "Rally"
       },
+      "RallyIdentity": {
+        "properties": {
+          "rally_id": {
+            "type": "string",
+            "title": "Rally Id"
+          },
+          "near": {
+            "type": "string",
+            "title": "Near"
+          },
+          "far": {
+            "type": "string",
+            "title": "Far"
+          },
+          "raw_start_frame": {
+            "type": "integer",
+            "title": "Raw Start Frame"
+          },
+          "raw_end_frame": {
+            "type": "integer",
+            "title": "Raw End Frame"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rally_id",
+          "near",
+          "far",
+          "raw_start_frame",
+          "raw_end_frame"
+        ],
+        "title": "RallyIdentity"
+      },
       "RallyQuality": {
         "properties": {
           "confidence": {
@@ -3036,6 +3931,70 @@
           "calibration_ok"
         ],
         "title": "RallyQuality"
+      },
+      "Record": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "const": "match",
+            "title": "Kind"
+          },
+          "k": {
+            "type": "string",
+            "enum": [
+              "keep",
+              "create",
+              "escape"
+            ],
+            "title": "K"
+          },
+          "day": {
+            "type": "string",
+            "title": "Day"
+          },
+          "player": {
+            "type": "string",
+            "title": "Player"
+          },
+          "player_id": {
+            "type": "string",
+            "title": "Player Id"
+          },
+          "match_id": {
+            "type": "string",
+            "title": "Match Id"
+          },
+          "scene": {
+            "type": "string",
+            "title": "Scene"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "success": {
+            "type": "integer",
+            "title": "Success"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "k",
+          "day",
+          "player",
+          "player_id",
+          "match_id",
+          "scene",
+          "total",
+          "success"
+        ],
+        "title": "Record"
       },
       "Report": {
         "properties": {
@@ -3182,6 +4141,172 @@
         ],
         "title": "Report"
       },
+      "Result": {
+        "properties": {
+          "choice": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "UNSURE"
+            ],
+            "title": "Choice"
+          },
+          "answer": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B"
+            ],
+            "title": "Answer"
+          },
+          "correct": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correct"
+          },
+          "clips": {
+            "items": {
+              "$ref": "#/components/schemas/Reveal"
+            },
+            "type": "array",
+            "title": "Clips"
+          }
+        },
+        "type": "object",
+        "required": [
+          "choice",
+          "answer",
+          "correct",
+          "clips"
+        ],
+        "title": "Result"
+      },
+      "Reveal": {
+        "properties": {
+          "slot": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B"
+            ],
+            "title": "Slot"
+          },
+          "replay_url": {
+            "type": "string",
+            "title": "Replay Url"
+          },
+          "match_id": {
+            "type": "string",
+            "title": "Match Id"
+          },
+          "source_id": {
+            "type": "string",
+            "title": "Source Id"
+          },
+          "rally_id": {
+            "type": "string",
+            "title": "Rally Id"
+          },
+          "source_frames": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Source Frames"
+          },
+          "clip_ms": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Clip Ms"
+          },
+          "levels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Levels"
+          },
+          "strokes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Strokes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slot",
+          "replay_url",
+          "match_id",
+          "source_id",
+          "rally_id",
+          "source_frames",
+          "clip_ms",
+          "levels",
+          "strokes"
+        ],
+        "title": "Reveal"
+      },
+      "Scorecard": {
+        "properties": {
+          "bank_id": {
+            "type": "string",
+            "title": "Bank Id"
+          },
+          "method": {
+            "type": "string",
+            "const": "annotated_three_shot_v1",
+            "title": "Method"
+          },
+          "players": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Players"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/PracticeQuestion"
+            },
+            "type": "array",
+            "title": "Questions"
+          },
+          "correct": {
+            "type": "integer",
+            "title": "Correct"
+          },
+          "counted": {
+            "type": "integer",
+            "title": "Counted"
+          },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bank_id",
+          "method",
+          "players",
+          "questions",
+          "correct",
+          "counted",
+          "skipped"
+        ],
+        "title": "Scorecard"
+      },
       "Seek": {
         "properties": {
           "mapped": {
@@ -3295,6 +4420,70 @@
           "analysis_end_ms"
         ],
         "title": "Segment"
+      },
+      "Source": {
+        "properties": {
+          "match_id": {
+            "type": "string",
+            "title": "Match Id"
+          },
+          "source_id": {
+            "type": "string",
+            "title": "Source Id"
+          },
+          "day": {
+            "type": "string",
+            "title": "Day"
+          },
+          "event": {
+            "type": "string",
+            "title": "Event"
+          },
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "fps": {
+            "type": "integer",
+            "title": "Fps"
+          },
+          "identity_confirmed": {
+            "type": "boolean",
+            "title": "Identity Confirmed"
+          },
+          "rallies": {
+            "items": {
+              "$ref": "#/components/schemas/Mapping"
+            },
+            "type": "array",
+            "title": "Rallies"
+          },
+          "windows": {
+            "type": "integer",
+            "title": "Windows"
+          },
+          "excluded_indices": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Excluded Indices"
+          }
+        },
+        "type": "object",
+        "required": [
+          "match_id",
+          "source_id",
+          "day",
+          "event",
+          "file",
+          "fps",
+          "identity_confirmed",
+          "rallies",
+          "windows",
+          "excluded_indices"
+        ],
+        "title": "Source"
       },
       "StrokeCount": {
         "properties": {
@@ -3562,6 +4751,25 @@
           "retention_days"
         ],
         "title": "Upload"
+      },
+      "Vote": {
+        "properties": {
+          "choice": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "UNSURE"
+            ],
+            "title": "Choice"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "choice"
+        ],
+        "title": "Vote"
       }
     },
     "securitySchemes": {

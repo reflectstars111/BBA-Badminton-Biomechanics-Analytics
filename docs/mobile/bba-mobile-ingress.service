@@ -1,0 +1,19 @@
+[Unit]
+Description=BBA outbound match upload connections
+After=bba-mobile-api.service network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/bba-mobile/current/badmintondataprocess
+EnvironmentFile=%h/.local/share/bba-mobile/private/edge.env
+EnvironmentFile=-%h/.local/share/bba-mobile/private/edge-network.env
+Environment=PYTHONPATH=src
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=%h/.local/share/bba-mobile/venv/bin/python -m badminton_data_process.mobile.edge
+Restart=always
+RestartSec=6
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

@@ -16,7 +16,7 @@ from filelock import FileLock
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import identity, media, schemas
+from . import edge, identity, media, schemas
 from .store import Problem, dump, missing, uid
 
 LOG = logging.getLogger("bba.upload")
@@ -47,6 +47,8 @@ class Transfer(BaseModel):
     error_code: str | None
     verified_sha256: str | None
     upload: schemas.Upload | None
+    edge_permit: str | None = Field(default=None, repr=False)
+    parallelism: int = 3
 
 
 class Receipt(BaseModel):
@@ -90,7 +92,10 @@ def status(db, row):
                 (row["upload"], row["owner"]),
             ).fetchone()[0]
         )
+    ticket = edge.permit(row["id"], 7200) if row["state"] == "receiving" else None
     return Transfer(
+        edge_permit=ticket,
+        parallelism=12 if ticket else 3,
         transfer_id=row["id"],
         file_name=row["name"],
         size_bytes=row["size"],

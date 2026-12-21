@@ -1,0 +1,13 @@
+{
+  "name": "bba-match-ingress",
+  "main": "ingress.mjs",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{"pattern": "bba-api.reflectstars.dev/api/v1/fast-parts/*", "zone_name": "reflectstars.dev"}],
+  "durable_objects": {
+    "bindings": [{"name": "INGRESS", "class_name": "Ingress"}]
+  },
+  "migrations": [{"tag": "v1", "new_sqlite_classes": ["Ingress"]}],
+  "observability": {"enabled": false}
+}

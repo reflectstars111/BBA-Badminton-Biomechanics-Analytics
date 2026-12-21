@@ -208,3 +208,63 @@ def test_ui_and_length_contract(setup):
         send(c, path, 1, b"tail", {"Transfer-Encoding": "chunked"}).status_code == 411
     )
     assert send(c, path, 1, b"tail", {"X-Part-SHA256": "bad"}).status_code == 422
+
+
+def test_optional_acceleration_and_forwarding(setup, monkeypatch):
+    import asyncio
+    import hmac
+    import json
+
+    import httpx
+    from badminton_data_process.mobile import edge
+
+    c, store, meta, path, _ = setup
+    monkeypatch.delenv("BBA_INGRESS_SECRET", raising=False)
+    row = c.post(URL, json=meta).json()
+    assert row["edge_permit"] is None and row["parallelism"] == 3
+    secret = "a" * 64
+    monkeypatch.setenv("BBA_INGRESS_SECRET", secret)
+    row = c.post(URL, json=meta).json()
+    assert row["parallelism"] == 12
+    key = row["transfer_id"]
+    expires, signature = row["edge_permit"].split(".")
+    assert int(expires) > time.time()
+    assert (
+        signature
+        == hmac.digest(secret.encode(), f"{key}:{expires}".encode(), "sha256").hex()
+    )
+    assert c.get(path, headers=B).status_code == 404
+    token = "example-session-" + "x" * 24
+    with store.connect(True) as db:
+        db.execute(
+            "INSERT INTO sessions VALUES(?,?,?)",
+            (digest(token), "alice", int(time.time()) + 60),
+        )
+    header = {
+        "authorization": "Bearer " + token,
+        "id": "ack",
+        "key": key,
+        "index": "1",
+        "sha": sha(b"tail"),
+    }
+
+    async def verify():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=c.app), base_url=edge.ORIGIN
+        ) as client:
+            for duplicate in (False, True):
+                ack = json.loads(await edge.forward(client, header, b"tail"))
+                assert (
+                    ack["status"] == 200
+                    and json.loads(ack["body"])["duplicate"] is duplicate
+                )
+            with pytest.raises(ValueError):
+                await edge.forward(client, {**header, "key": "../bad"}, b"tail")
+            bad = json.loads(await edge.forward(client, header, b"oops"))
+            assert bad["status"] == 422
+            with store.connect(True) as db:
+                db.execute("DELETE FROM sessions WHERE hash=?", (digest(token),))
+            revoked = json.loads(await edge.forward(client, header, b"tail"))
+            assert revoked["status"] == 401
+
+    asyncio.run(verify())

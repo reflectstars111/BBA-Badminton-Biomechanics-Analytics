@@ -22,6 +22,7 @@ def checksum(path):
 
 class Rejected(RuntimeError):
     def __init__(self, status, error):
+        self.status = status
         self.code = error.get("code")
         super().__init__(f"HTTP {status} {self.code or ''} {error.get('message', '')}")
 
@@ -35,11 +36,14 @@ class Client:
         self.local = threading.local()
         self.retry = retry
         self.stopped = threading.Event()
+        self.standard_slots = threading.BoundedSemaphore(3)
+        self.edge_disabled = threading.Event()
 
     def call(self, method, path, tries=8, **kwargs):
         if not hasattr(self.local, "s"):
             self.local.s = requests.Session()
             self.local.s.trust_env = False
+            self.local.s.proxies.update(requests.utils.get_environ_proxies(self.base))
         headers = kwargs.pop("headers", {})
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
@@ -52,7 +56,7 @@ class Client:
                     method,
                     self.base + path,
                     headers=headers,
-                    timeout=(15, 165),
+                    timeout=(15, 70 if path.startswith("/fast-parts/") else 165),
                     allow_redirects=False,
                     **kwargs,
                 )
@@ -110,12 +114,32 @@ class Client:
         if len(data) != min(size, state["size_bytes"] - i * size):
             raise RuntimeError("File length changed")
         sha = hashlib.sha256(data).hexdigest()
-        r = self.call(
-            "PUT",
-            f"/transfers/{state['transfer_id']}/parts/{i}",
-            data=data,
-            headers={"Content-Type": "application/octet-stream", "X-Part-SHA256": sha},
-        )
+        headers = {"Content-Type": "application/octet-stream", "X-Part-SHA256": sha}
+        key = state["transfer_id"]
+        r = None
+        if state.get("edge_permit") and not self.edge_disabled.is_set():
+            try:
+                r = self.call(
+                    "PUT",
+                    f"/fast-parts/{key}/{i}",
+                    data=data,
+                    tries=2,
+                    headers={**headers, "X-BBA-Permit": state["edge_permit"]},
+                )
+            except Rejected as exc:
+                if exc.status not in (403, 404, 405):
+                    raise
+                self.edge_disabled.set()
+            except RuntimeError:
+                if self.stopped.is_set():
+                    raise
+        if r is None:
+            if state.get("edge_permit") and self.retry:
+                self.retry("standard fallback")
+            with self.standard_slots:
+                r = self.call(
+                    "PUT", f"/transfers/{key}/parts/{i}", data=data, headers=headers
+                )
         if r["index"] != i or r["sha256"] != sha:
             raise RuntimeError("Invalid receipt")
         return r
@@ -125,6 +149,10 @@ class Client:
         todo = iter(i for i in range(s["parts"]) if i not in received)
         print(f"Resuming {len(received)}/{s['parts']}", flush=True)
         self.stopped.clear()
+        self.edge_disabled.clear()
+        workers = min(workers, s.get("parallelism", 3) if s.get("edge_permit") else 3)
+        started = time.monotonic()
+        sent = 0
         with ThreadPoolExecutor(workers) as pool:
             pending = set()
             try:
@@ -138,15 +166,23 @@ class Client:
                         return
                     done, pending = wait(pending, return_when=FIRST_COMPLETED)
                     for task in done:
-                        received.add(task.result()["index"])
-                        print(f"{len(received)}/{s['parts']}", flush=True)
+                        i = task.result()["index"]
+                        received.add(i)
+                        sent += min(
+                            s["chunk_bytes"], s["size_bytes"] - i * s["chunk_bytes"]
+                        )
+                        speed = sent / 1048576 / max(time.monotonic() - started, 0.001)
+                        print(
+                            f"{len(received)}/{s['parts']}  {speed:.2f} MiB/s",
+                            flush=True,
+                        )
             except BaseException:
                 self.stopped.set()
                 raise
 
-    def upload(self, path, workers=3):
-        if not 1 <= workers <= 3:
-            raise ValueError("Use 1 to 3 workers")
+    def upload(self, path, workers=12):
+        if not 1 <= workers <= 12:
+            raise ValueError("Use 1 to 12 workers")
         s = self.start(path)
         sha = s["sha256"]
         endpoint = "/transfers/" + s["transfer_id"]
@@ -188,7 +224,7 @@ if __name__ == "__main__":
     p.add_argument("video", type=Path)
     p.add_argument("username")
     p.add_argument("--base", default="https://bba-api.reflectstars.dev/api/v1")
-    p.add_argument("--workers", type=int, default=3, choices=range(1, 4))
+    p.add_argument("--workers", type=int, default=12, choices=range(1, 13))
     args = p.parse_args()
     client = Client(
         args.base, retry=lambda reason: print("Retrying", reason, flush=True)

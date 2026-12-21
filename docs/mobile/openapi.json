@@ -6447,6 +6447,22 @@
                 "type": "null"
               }
             ]
+          },
+          "edge_permit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edge Permit"
+          },
+          "parallelism": {
+            "type": "integer",
+            "title": "Parallelism",
+            "default": 3
           }
         },
         "type": "object",

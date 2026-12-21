@@ -161,22 +161,30 @@ internal fun CoachTab(
                         coachFallbackLabel(answer.fallbackReason)?.let {
                             Text(it, color = Muted, style = MaterialTheme.typography.bodySmall)
                         }
-                        Text(plainCoachText(answer.text).ifBlank { "暂无教练回答。" })
-                        val windows = answer.evidence.filter(report::canShowEvidence).mapNotNull { clip ->
-                            resolveEvidence(clip, report.rallies, session.sourceDuration)?.let { clip to it }
+                        val content = remember(answer.text) { coachText(answer.text) }
+                        val windows = coachReplayWindows(report, answer, session.sourceDuration)
+                        val playable = windows.count { session.canSeekSource(it.second.endMs) }
+                        CoachAnswerText(content, coachReplayGuidance(playable, windows.size, answer.evidence.size))
+                        val matchingDrills = windows.associate { (clip, _) ->
+                            clip.id to report.visibleFindings().filter { card ->
+                                report.findingEvidence(card).any { it == clip } && card.drill.isNotBlank()
+                            }
                         }
-                        if (windows.isEmpty()) Text("暂无可回看的证据。", color = Muted)
+                        if (windows.isNotEmpty() && matchingDrills.values.any { it.isEmpty() } &&
+                            listOf("建议练习", "训练建议", "建议训练").any { it in content.body }) {
+                            Text("上方建议适用于本次回答，未单独绑定到每组片段。", color = Muted,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (windows.isNotEmpty() && windows.size < answer.evidence.size) Text(
+                            "另有 ${answer.evidence.size - windows.size} 组证据缺少可定位时间或不在当前分析范围。", color = Muted)
                         windows.forEachIndexed { index, (clip, window) ->
                             HorizontalDivider()
                             if (opposition) OpponentReply(report, clip)
                             val key = "${turn.id}/${window.id}"
                             EvidenceCard(window, index, session, openClip == key, { openClip = if (openClip == key) null else key },
-                                tactical = report.copy(evidence = listOf(clip)).turnEvidence().isNotEmpty(), showPressure = opposition)
-                            val matching = report.visibleFindings().filter { card ->
-                                report.findingEvidence(card).any { it == clip } && card.drill.isNotBlank()
-                            }
-                            if (matching.isEmpty()) Text("此片段暂无可准确关联的练习。", color = Muted, style = MaterialTheme.typography.bodySmall)
-                            else matching.forEach {
+                                tactical = report.copy(evidence = listOf(clip)).turnEvidence().isNotEmpty(), showPressure = opposition,
+                                rallyId = clip.rallyId)
+                            matchingDrills[clip.id].orEmpty().forEach {
                                 PracticeBlock("对应练习", it.drill, report.localDemo)
                             }
                         }
@@ -220,7 +228,7 @@ internal fun CoachTab(
                                     EvidenceCard(window, index, session, openClip == key, {
                                         openClip = if (openClip == key) null else key
                                     }, tactical = report.copy(evidence = listOf(clip)).turnEvidence().isNotEmpty(),
-                                        showPressure = opposition)
+                                        showPressure = opposition, rallyId = clip.rallyId)
                                 } else Text("片段暂无法定位到原片。", color = Muted)
                             }
                             if (card.drill.isNotBlank()) {
@@ -258,11 +266,6 @@ private fun PracticeBlock(label: String, detail: String, local: Boolean) {
             Text(if (local) detail.removePrefix("模拟练习 · ") else detail, style = MaterialTheme.typography.bodyMedium)
         }
     }
-}
-
-private fun plainCoachText(text: String): String = text.lineSequence().joinToString("\n") {
-    it.replace(Regex("^#{1,6}\\s+"), "").replace("**", "").replace("&#x27;", "'")
-        .replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 }
 
 internal fun coachEngineLabel(engine: String?): String = when (engine) {

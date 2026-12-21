@@ -50,6 +50,19 @@ import java.util.Locale
 
 internal enum class VideoTrack { SOURCE, ANALYSIS }
 
+internal sealed interface TrackSelection {
+    data class Linked(val targetMs: Long) : TrackSelection
+    data object Independent : TrackSelection
+    data object MissingMapping : TrackSelection
+}
+
+internal fun trackSelection(timeline: VideoTimeline?, from: VideoTrack, position: Long): TrackSelection {
+    if (timeline?.status != "verified") return TrackSelection.Independent
+    val mapped = timeline.mapTime(from == VideoTrack.SOURCE, position)
+    val target = if (from == VideoTrack.SOURCE) mapped.analysisMs else mapped.sourceMs
+    return if (mapped.mapped && target != null) TrackSelection.Linked(target) else TrackSelection.MissingMapping
+}
+
 internal data class ReplayBookmark(
     val track: VideoTrack = VideoTrack.SOURCE,
     val sourceMs: Long = 0,
@@ -97,6 +110,8 @@ internal interface ReplayControls {
     val audio: PlaybackAudio get() = PlaybackAudio.UNKNOWN
     val muted: Boolean get() = false
     val controlsLocked: Boolean get() = false
+    val pendingTrackSwitch: VideoTrack? get() = null
+    fun dismissTrackSwitch() = Unit
     fun canSelectTrack(target: VideoTrack): Boolean = !controlsLocked && (target == VideoTrack.SOURCE || hasAnalysis)
     fun currentSourcePosition(): Long = sourcePosition
     fun toggleMute() = Unit
@@ -152,6 +167,9 @@ internal class ReplaySession(
     override val failed: Boolean get() = failure != null
     override var controlsLocked by mutableStateOf(false)
         private set
+    override var pendingTrackSwitch by mutableStateOf<VideoTrack?>(null)
+        private set
+    override fun dismissTrackSwitch() { pendingTrackSwitch = null }
     val currentAddress: String get() = requireNotNull(media.address(track))
     val recoveryExhausted: Boolean get() = refreshed[currentAddress] == true
     override var speed by mutableFloatStateOf(restored.speed)
@@ -210,6 +228,7 @@ internal class ReplaySession(
             }
         }
         override fun onPlayerError(error: PlaybackException) {
+            dismissTrackSwitch()
             clearStop()
             val known = boundedPlaybackPosition(player.currentPosition, player.duration)
             if (player.duration >= 0 || known > 0) position = known
@@ -318,27 +337,29 @@ internal class ReplaySession(
     }
 
     override fun selectTrack(target: VideoTrack) {
-        if (track == target || !canSelectTrack(target)) return
-        val mapping = timeline()
-        if (mapping?.status != "verified") {
-            selectTrackIndependently(target)
-            return
+        if (track == target) { dismissTrackSwitch(); return }
+        if (!canSelectTrack(target)) return
+        val at = observedPosition()
+        when (val selection = trackSelection(timeline(), track, at)) {
+            TrackSelection.Independent -> selectTrackIndependently(target)
+            TrackSelection.MissingMapping -> pendingTrackSwitch = target
+            is TrackSelection.Linked -> {
+                saveCurrentTrack(at)
+                selectMedia(target, selection.targetMs)
+            }
         }
-        val mapped = mapping.mapTime(track == VideoTrack.SOURCE, observedPosition())
-        val time = if (target == VideoTrack.SOURCE) mapped.sourceMs else mapped.analysisMs
-        if (!mapped.mapped || time == null) return
-        saveCurrentTrack()
-        selectMedia(target, time)
     }
 
     override fun selectTrackIndependently(target: VideoTrack) {
         if (track == target || !canSelectTrack(target)) return
+        dismissTrackSwitch()
         saveCurrentTrack()
         selectMedia(target, if (target == VideoTrack.SOURCE) sourceBookmark else analysisBookmark)
     }
 
     override fun seekSource(target: Long) {
         if (!canSeekSource(target)) return
+        dismissTrackSwitch()
         if (track == VideoTrack.SOURCE) seekPaused(target) else {
             saveCurrentTrack()
             selectMedia(VideoTrack.SOURCE, target)
@@ -359,6 +380,7 @@ internal class ReplaySession(
     }
 
     fun beginPractice() {
+        dismissTrackSwitch()
         pause()
         if (beforePractice == null) beforePractice = bookmark()
     }
@@ -390,7 +412,7 @@ internal class ReplaySession(
         media.address(target)?.let { it !in blocked } == true
 
     fun lockControls(value: Boolean) {
-        if (value) pause()
+        if (value) { dismissTrackSwitch(); pause() }
         controlsLocked = value
     }
 
@@ -403,12 +425,12 @@ internal class ReplaySession(
     private fun observedPosition(): Long = if (failed) position else
         initialStartCheck?.takeIf { player.duration < 0 } ?: boundedPlaybackPosition(player.currentPosition, player.duration)
 
-    private fun saveCurrentTrack() {
-        val current = observedPosition()
+    private fun saveCurrentTrack(current: Long = observedPosition()) {
         if (track == VideoTrack.SOURCE) sourceBookmark = current else analysisBookmark = current
     }
 
     private fun selectMedia(target: VideoTrack, start: Long) {
+        dismissTrackSwitch()
         val url = requireNotNull(media.address(target))
         pause()
         initialStartCheck = null
@@ -461,6 +483,7 @@ internal class ReplaySession(
 
     fun updateMedia(next: MediaAddresses, saved: ReplayBookmark, retainPosition: Boolean,
         refreshedAddress: String? = null, pauseAfterUpdate: Boolean = true) {
+        dismissTrackSwitch()
         beforePractice = null
         if (refreshedAddress != null) refreshed[refreshedAddress] = true
         val previous = media

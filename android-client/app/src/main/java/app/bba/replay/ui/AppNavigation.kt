@@ -51,6 +51,7 @@ internal fun AppNavigation(
     refreshHealth: () -> Unit,
     healthStatus: HealthStatus = HealthStatus.CURRENT,
     training: TrainingRepository? = null,
+    sessionNotice: String? = null,
 ) {
     val workflow = environment.workflow
     val reports = environment.repository
@@ -147,6 +148,11 @@ internal fun AppNavigation(
                     },
                     newAnalysis = if (workflow == null || pending || draft.touched) null else ::openImport,
                     recoveryContent = {
+                        if (environment.mode.isReal && username != null) {
+                            Text("当前账号 · $username", color = CourtGreen, style = MaterialTheme.typography.titleSmall)
+                            sessionNotice?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
+                            logout?.let { TextButton(it) { Text("使用其他账号") } }
+                        }
                         recent?.let { saved ->
                             Button({ nav.navigate("report/${Uri.encode(saved.taskId)}?resume=true") }, Modifier.fillMaxWidth()) {
                                 Text("继续上次复盘")
@@ -173,7 +179,8 @@ internal fun AppNavigation(
                 )
             }
             composable("profile") { ProfileScreen(environment, username, host, modes, switchMode, logout,
-                openTraining = training?.let { { nav.navigate("training") { launchSingleTop = true } } }) }
+                openTraining = training?.let { { nav.navigate("training") { launchSingleTop = true } } },
+                sessionNotice = sessionNotice) }
             if (training != null) composable("training") {
                 TrainingScreen(training, trainingAthlete, { trainingAthlete = it }, trainingGoal, { trainingGoal = it },
                     back = { nav.popBackStack() })
@@ -369,6 +376,7 @@ internal fun ProfileScreen(
     switchMode: (RunMode) -> Unit,
     logout: (() -> Unit)?,
     openTraining: (() -> Unit)? = null,
+    sessionNotice: String? = null,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -389,7 +397,11 @@ internal fun ProfileScreen(
                         host?.let { Text(it, color = Muted) }
                     }
                 }
-                if (logout != null) BbaOutlinedButton(logout) { Text("退出登录") }
+                sessionNotice?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
+                if (logout != null) {
+                    BbaOutlinedButton(logout) { Text("退出登录") }
+                    TextButton(logout) { Text("使用其他账号") }
+                }
             }
         }
         if (openTraining != null) Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {

@@ -90,7 +90,7 @@ internal data class RealReport(
                 val metadata = chartMetadata?.firstOrNull { it.key == name }
                 if (metadata != null) {
                     val rally = metadata.rallyId?.takeIf { id -> metadata.scope == "rally" && rallies.any { it.id == id } }
-                    val scope = if (rally != null) "rally" else metadata.scope?.takeIf { it == "match" } ?: "unknown"
+                    val scope = metadata.scope?.takeIf { it in setOf("rally", "match") } ?: "unknown"
                     return@map ReportChart(name, optionalMedia(base, metadata.url ?: url),
                         side = metadata.side?.takeIf { it in setOf("near", "far", "both", "none", "unknown") } ?: "unknown",
                         rallyId = rally, scope = scope, metric = metadata.metric)

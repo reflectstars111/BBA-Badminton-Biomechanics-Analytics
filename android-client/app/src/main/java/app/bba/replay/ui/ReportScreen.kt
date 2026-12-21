@@ -228,6 +228,7 @@ internal fun ReportPage(
         if (practiceOpen && (state.loading || state.reviewing)) returnToReview()
     }
     val savedTabs = key(report?.revision, report?.scope) { rememberSaveableStateHolder() }
+    var browseRallyId by remember(report?.id, report?.revision, report?.scope) { mutableStateOf<String?>(null) }
     val modeText = when (mode) {
         RunMode.OFFLINE_DEMO -> "演示数据 · 构造统计与讲解"
         RunMode.HTTP_MOCK -> "HTTP Mock · 模拟数据"
@@ -310,9 +311,6 @@ internal fun ReportPage(
                 Column(Modifier.fillMaxWidth().then(if (bounded) Modifier.fillMaxHeight() else Modifier)) {
                     if (session.hasAnalysis) {
                         val mapping = report.videoTimeline
-                        val linked by remember(mapping, session) {
-                            derivedStateOf { mapping.mapTime(session.track == VideoTrack.SOURCE, session.position).mapped }
-                        }
                         Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(session.track == VideoTrack.SOURCE, { session.selectTrack(VideoTrack.SOURCE) },
                                 label = { Text("原片") }, enabled = session.canSelectTrack(VideoTrack.SOURCE))
@@ -327,8 +325,7 @@ internal fun ReportPage(
                             }
                         }
                         val mappingText = when {
-                            linked -> "已验证联动 · 切换定位对应画面"
-                            mapping?.status == "verified" -> "${mapping.reason ?: "此时间点没有对应画面"} · 保留当前位置"
+                            mapping?.status == "verified" -> "已验证联动 · 无对应画面时可独立切换"
                             else -> "${mapping?.reason ?: "未提供已验证的时间映射"} · 各轨独立播放"
                         }
                         Text(mappingText, Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
@@ -399,7 +396,8 @@ internal fun ReportPage(
                     Box(Modifier.weight(1f)) {
                         savedTabs.SaveableStateProvider("${report.id}/${report.revision}/${report.scope}/$tab") {
                             when (tab) {
-                                0 -> ReportOverview(report, session.sourceDuration, mediaClient, initialBodyItem, session::pause)
+                                0 -> ReportOverview(report, session.sourceDuration, mediaClient, initialBodyItem, session::pause,
+                                    browseRally = { id -> browseRallyId = id; selectTab(1) })
                                 1 -> RallyReview(report, rallies, session, mediaClient, initialRallyPanel, initialBodyItem,
                                     rallyContext, onRallyContext, reviewPreview, reviewAction,
                                     openPractice = if (report.scope == "dual_side" && practiceSession != null &&
@@ -409,7 +407,7 @@ internal fun ReportPage(
                                             info = false
                                             practiceOpen = true
                                         }
-                                    } else null)
+                                    } else null, browseRallyId = browseRallyId, onBrowseHandled = { browseRallyId = null })
                                 2 -> CoachTab(report, state, session, ask, retry, switch, refresh, initialBodyItem,
                                     initialCoachClip, initialCoachOffsetPx, initialSide, onSideSelected)
                             }
@@ -442,6 +440,20 @@ internal fun ReportPage(
                 }
             }
         }
+    }
+
+    playback?.pendingTrackSwitch?.takeIf { !practiceOpen && report != null }?.let { target ->
+        val outgoingSource = playback.track == VideoTrack.SOURCE
+        AlertDialog(
+            onDismissRequest = playback::dismissTrackSwitch,
+            title = { Text(if (outgoingSource) "这段原片未收录到分析成片" else "此成片位置没有对应原片画面") },
+            text = { Text("可继续当前视频，或独立打开另一条视频。独立切换保留两条视频各自的进度，首次打开从起点开始。") },
+            confirmButton = { TextButton({ playback.selectTrackIndependently(target) },
+                enabled = playback.canSelectTrack(target)) {
+                Text(if (target == VideoTrack.ANALYSIS) "独立打开成片" else "独立打开原片")
+            } },
+            dismissButton = { TextButton(playback::dismissTrackSwitch) { Text(if (outgoingSource) "留在原片" else "留在成片") } },
+        )
     }
 
     if (info && report != null) {

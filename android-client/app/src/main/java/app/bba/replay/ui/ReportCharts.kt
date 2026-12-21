@@ -38,11 +38,11 @@ internal fun chartTitle(chart: ReportChart): String {
         chart.metric == "heatmap" -> "球场热力图"
         chart.metric == "trajectory" && chart.rallyId != null -> "回合移动轨迹"
         chart.metric == "trajectory" -> "移动轨迹"
-        name == "player_movement_topdown" -> "全场移动轨迹"
-        name == "player_standardized_fullcourt_split_compare" -> "全场站位对比"
+        name == "player_movement_topdown" -> if (chart.scope == "match") "全场移动轨迹" else "移动轨迹"
+        name == "player_standardized_fullcourt_split_compare" -> if (chart.scope == "match") "全场站位对比" else "站位对比"
         name == "player_near_standardized_halfcourt_heatmap" -> "标准化半场热力图"
         name == "player_far_standardized_halfcourt_heatmap" -> "半场热力图"
-        name == "player_rally_001_topdown_trajectory" -> "回合移动轨迹"
+        name == "player_rally_001_topdown_trajectory" -> if (chart.rallyId != null) "回合移动轨迹" else "移动轨迹"
         name == "player_smoothing_gain" -> "球员轨迹平滑效果"
         name == "player_track_rows" -> "球员追踪记录"
         name == "shuttle_smoothing_gain" -> "羽毛球轨迹平滑效果"
@@ -66,14 +66,16 @@ internal fun chartAttribution(chart: ReportChart): String = listOfNotNull(
     },
     chart.rallyId?.let { "回合 $it" } ?: when (chart.scope) {
         "match" -> "全场图表"
+        "rally" -> "回合归属未确认"
         "unknown" -> "报告级图表"
-        else -> null
+        else -> if (chart.side != null) "报告级图表" else null
     },
 ).joinToString(" · ").ifEmpty { "报告级图表 · 端别未标明" }
 
 @Composable
 internal fun ReportChartEntry(chart: ReportChart, open: () -> Unit) {
-    OutlinedCard(onClick = open, Modifier.fillMaxWidth().padding(top = 6.dp)) {
+    val available = !chart.url.isNullOrBlank() || !chart.demoAsset.isNullOrBlank()
+    OutlinedCard(onClick = open, Modifier.fillMaxWidth().padding(top = 6.dp), enabled = available) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 val title = chartTitle(chart)
@@ -81,7 +83,8 @@ internal fun ReportChartEntry(chart: ReportChart, open: () -> Unit) {
                 Text(chartAttribution(chart), color = Muted, style = MaterialTheme.typography.labelSmall)
                 if (title == "运动图表") Text(chart.name, color = Muted, style = MaterialTheme.typography.labelSmall)
             }
-            Text("放大查看", color = CourtGreen, style = MaterialTheme.typography.labelMedium)
+            Text(if (available) "放大查看" else "图片缺失", color = if (available) CourtGreen else Muted,
+                style = MaterialTheme.typography.labelMedium)
         }
     }
 }

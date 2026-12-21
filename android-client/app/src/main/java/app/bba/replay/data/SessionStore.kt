@@ -16,7 +16,9 @@ internal class SessionStore(context: Context, private val scope: String) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "session-${localKey(scope)}"))
     private val json = moshi.adapter(Session::class.java)
 
-    fun read(): Session? {
+    fun read(): Session? = synchronized(fileLock) { readLocked() }
+
+    private fun readLocked(): Session? {
         val blob = try { file.readFully() } catch (_: FileNotFoundException) { return null }
         check(blob.size > 12)
         val cipher = cipher()
@@ -26,7 +28,8 @@ internal class SessionStore(context: Context, private val scope: String) {
         return json.fromJson(cipher.doFinal(blob, 12, blob.size - 12).decodeToString())
     }
 
-    fun save(session: Session) {
+    fun save(session: Session, attempt: SessionAttempt) = synchronized(fileLock) {
+        attempt.requireActive()
         val key = keys().getKey(ALIAS, null) as? SecretKey ?: KeyGenerator
             .getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
                 init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
@@ -41,6 +44,7 @@ internal class SessionStore(context: Context, private val scope: String) {
         val stream = file.startWrite()
         try {
             stream.write(encrypted)
+            attempt.requireActive()
             file.finishWrite(stream)
         } catch (error: Exception) {
             file.failWrite(stream)
@@ -48,11 +52,21 @@ internal class SessionStore(context: Context, private val scope: String) {
         }
     }
 
-    fun clear() = file.delete()
+    fun clear(attempt: SessionAttempt) = synchronized(fileLock) {
+        attempt.requireActive()
+        file.delete()
+    }
+
+    fun clearMatching(token: String) = synchronized(fileLock) {
+        if (readLocked()?.token == token) file.delete()
+    }
     private fun keys() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     private fun cipher() = Cipher.getInstance("AES/GCM/NoPadding")
 
-    private companion object { const val ALIAS = "bba-session-aes" }
+    private companion object {
+        const val ALIAS = "bba-session-aes"
+        val fileLock = Any()
+    }
 }
 
 internal fun localKey(scope: String): String =

@@ -8,15 +8,29 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import okhttp3.HttpUrl
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal enum class AccountPhase { RESTORING, INPUT, SIGNING_IN, SIGNED_IN, SIGNING_OUT }
+
+internal class SessionAttempt {
+    private val active = AtomicBoolean(true)
+    val isActive get() = active.get()
+    fun cancel() { active.set(false) }
+    fun requireActive() { if (!isActive) throw CancellationException("Session attempt superseded") }
+    fun publish(action: () -> Unit) { if (isActive) action() }
+}
 
 internal data class AccountState(
     val session: Session? = null,
     val health: Health? = null,
-    val busy: Boolean = true,
+    val phase: AccountPhase = AccountPhase.RESTORING,
     val message: String? = null,
+    val sessionNotice: String? = null,
     val generation: Int = 0,
     val healthStatus: HealthStatus = HealthStatus.FETCHING,
-)
+) {
+    val busy get() = phase != AccountPhase.INPUT && phase != AccountPhase.SIGNED_IN
+}
 
 internal enum class HealthStatus { FETCHING, CURRENT, FAILED }
 
@@ -29,8 +43,12 @@ internal class SessionManager(private val context: Context, private val base: Ht
     var training: TrainingRepository? = null
         private set
     private var healthJob: Job? = null
+    private var authenticationJob: Job? = null
+    private var attempt = SessionAttempt()
 
     override fun onCleared() {
+        attempt.cancel()
+        authenticationJob?.cancel()
         training?.close()
         backend?.closeAsync()
         super.onCleared()
@@ -40,43 +58,101 @@ internal class SessionManager(private val context: Context, private val base: Ht
         AccountFiles(context, "real|$base|${session.userId}", recoveryOwner = recoveryOwner(mode, base.toString(), session.userId))
     }
 
-    private fun authenticated(session: Session) {
+    private fun authenticated(session: Session, notice: String? = null) {
         files(session)
         training?.close()
         training = TrainingRepository(AtomicTrainingStorage(context, mode, requireNotNull(base).toString(), session.userId))
-        mutable.update { it.copy(session = session, generation = it.generation + 1) }
+        mutable.update { it.copy(session = session, generation = it.generation + 1,
+            phase = AccountPhase.SIGNED_IN, sessionNotice = notice, message = null) }
     }
 
     init {
-        viewModelScope.launch {
+        val restoring = attempt
+        authenticationJob = viewModelScope.launch {
             try {
                 val saved = withContext(Dispatchers.IO) { storage?.read() }
+                restoring.requireActive()
                 if (saved != null && notExpired(saved)) {
+                    var verifiedByServer = true
                     val verified = try {
                         requireNotNull(backend).identify(saved)
                     } catch (error: ApiFailure) {
                         if (error.status == 401) throw error
+                        verifiedByServer = false
                         saved
                     } catch (error: ProtocolFailure) {
                         throw error
                     } catch (_: java.io.IOException) {
+                        verifiedByServer = false
                         saved
                     }
-                    if (notExpired(verified)) authenticated(verified)
-                    else withContext(Dispatchers.IO) { storage?.clear() }
+                    restoring.requireActive()
+                    if (notExpired(verified)) restoring.publish {
+                        authenticated(verified, if (verifiedByServer) "已恢复上次登录。" else "使用本机保存的登录状态，尚未核验服务器。")
+                    }
+                    else withContext(Dispatchers.IO) { storage?.clear(restoring) }
                 } else if (saved != null) {
-                    withContext(Dispatchers.IO) { storage?.clear() }
-                    mutable.update { it.copy(message = "会话已过期，请重新登录。") }
+                    withContext(Dispatchers.IO) { storage?.clear(restoring) }
+                    restoring.publish { mutable.update { it.copy(message = "会话已过期，请重新登录。") } }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                withContext(Dispatchers.IO) { storage?.clear() }
-                mutable.update { it.copy(message = "无法恢复会话，请重新登录。") }
+                try { withContext(Dispatchers.IO) { storage?.clear(restoring) } }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { /* Login remains available after a local storage failure. */ }
+                restoring.publish { mutable.update { it.copy(message = "无法恢复会话，请重新登录。") } }
             } finally {
-                mutable.update { it.copy(busy = false) }
+                restoring.publish { mutable.update {
+                    if (it.phase == AccountPhase.RESTORING) it.copy(phase = AccountPhase.INPUT) else it
+                } }
             }
-            refreshHealth()
+            restoring.publish { refreshHealth() }
+        }
+    }
+
+    private fun begin(phase: AccountPhase, message: String? = null): SessionAttempt {
+        attempt.cancel()
+        authenticationJob?.cancel()
+        attempt = SessionAttempt()
+        mutable.update { it.copy(phase = phase, message = message, sessionNotice = null) }
+        return attempt
+    }
+
+    fun useOtherAccount() {
+        if (mutable.value.session != null) { logout(); return }
+        if (mutable.value.phase != AccountPhase.RESTORING) return
+        val switching = begin(AccountPhase.SIGNING_OUT, "正在清理上次登录…")
+        authenticationJob = viewModelScope.launch {
+            var saved: Session? = null
+            var message = "请输入其他账号。"
+            try {
+                saved = try { withContext(Dispatchers.IO) { storage?.read() } }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { null }
+                switching.requireActive()
+                val discarded = saved?.let { files(it); accounts.remove(it.userId)?.also(AccountFiles::discard) }
+                withContext(Dispatchers.IO) {
+                    try { storage?.clear(switching) }
+                    finally { discarded?.clear() }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                message = "上次登录已取消，部分本机清理未完成。"
+            } finally {
+                switching.publish {
+                    authenticationJob = null
+                    mutable.update { it.copy(phase = AccountPhase.INPUT, message = message) }
+                }
+            }
+            saved?.let { previous ->
+                try { backend?.logout(previous.token) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { switching.publish {
+                    mutable.update { it.copy(message = "$message 服务器撤销尚未确认。") }
+                } }
+            }
         }
     }
 
@@ -99,22 +175,22 @@ internal class SessionManager(private val context: Context, private val base: Ht
 
     fun login(username: String, password: String) {
         val api = backend ?: return
-        if (mutable.value.busy || mutable.value.session != null) return
-        mutable.update { it.copy(busy = true, message = null) }
-        viewModelScope.launch {
+        if (mutable.value.phase != AccountPhase.INPUT) return
+        val signingIn = begin(AccountPhase.SIGNING_IN)
+        authenticationJob = viewModelScope.launch {
             try {
                 val session = api.login(username.trim(), password)
                 if (!notExpired(session)) throw ApiFailure(401, null)
-                withContext(Dispatchers.IO) { requireNotNull(storage).save(session) }
-                authenticated(session)
-                refreshHealth()
+                withContext(Dispatchers.IO) { requireNotNull(storage).save(session, signingIn) }
+                signingIn.publish { authenticated(session); refreshHealth() }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                mutable.update { it.copy(message = if (error is ApiFailure && error.status == 401)
-                    "用户名或密码不正确，或会话已过期。" else failureText(error)) }
+                signingIn.publish { mutable.update { it.copy(message = if (error is ApiFailure && error.status == 401)
+                    "用户名或密码不正确，或会话已过期。" else failureText(error)) } }
             } finally {
-                mutable.update { it.copy(busy = false) }
+                signingIn.publish { mutable.update { if (it.phase == AccountPhase.SIGNING_IN)
+                    it.copy(phase = AccountPhase.INPUT) else it } }
             }
         }
     }
@@ -132,34 +208,37 @@ internal class SessionManager(private val context: Context, private val base: Ht
     }
 
     private fun clear(session: Session, message: String, revoke: Boolean) {
-        val generation = mutable.value.generation
+        val signingOut = begin(AccountPhase.SIGNING_OUT, message)
         training?.close()
         training = null
         val discarded = if (revoke) accounts.remove(session.userId)?.also { it.discard() } else null
-        mutable.update { it.copy(session = null, busy = true, message = message) }
-        viewModelScope.launch {
+        mutable.update { it.copy(session = null) }
+        authenticationJob = viewModelScope.launch {
             try {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    storage?.clear()
-                    discarded?.clear()
+                    try { storage?.clearMatching(session.token) }
+                    finally { discarded?.clear() }
                 }
-                mutable.update { it.copy(busy = false) }
-            } catch (error: java.io.IOException) {
-                mutable.update { it.copy(busy = false, message = "已退出登录，但部分私有缓存清理失败。") }
+                signingOut.publish { mutable.update { it.copy(phase = AccountPhase.INPUT) } }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                signingOut.publish { mutable.update { it.copy(phase = AccountPhase.INPUT, message = "已退出登录，但部分私有缓存清理失败。") } }
             }
+            signingOut.publish { authenticationJob = null }
             if (revoke) {
                 try {
                     backend?.logout(session.token)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    if (!(error is ApiFailure && error.status == 401)) mutable.update {
-                        if (it.session == null && !it.busy && it.generation == generation &&
+                    if (!(error is ApiFailure && error.status == 401)) signingOut.publish { mutable.update {
+                        if (it.session == null && it.phase == AccountPhase.INPUT &&
                             it.message in setOf(message, "已退出登录，但部分私有缓存清理失败。")) {
                             it.copy(message = if (it.message == message) "已在此设备退出，服务器撤销尚未确认。"
                                 else "${it.message} 服务器撤销尚未确认。")
                         } else it
-                    }
+                    } }
                 }
             }
         }

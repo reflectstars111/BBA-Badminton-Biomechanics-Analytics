@@ -92,10 +92,10 @@ private fun RealRoot(activity: Activity, mode: RunMode, switch: (RunMode) -> Uni
         SessionViewModels {
             AppNavigation(real, activity, coordinator, realFiles, account.health,
                 session.username, base?.host, availableModes, switch, manager::logout, manager::refreshHealth, account.healthStatus,
-                training = manager.training)
+                training = manager.training, sessionNotice = account.sessionNotice)
         }
     } else {
-        LoginScreen(account, mode, base?.host, availableModes, switch, manager::login)
+        LoginScreen(account, mode, base?.host, availableModes, switch, manager::login, manager::useOtherAccount)
     }
 }
 
@@ -107,6 +107,7 @@ internal fun LoginScreen(
     modes: List<RunMode>,
     switch: (RunMode) -> Unit,
     login: (String, String) -> Unit,
+    useOtherAccount: () -> Unit = {},
 ) {
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -118,9 +119,19 @@ internal fun LoginScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text("BBA 羽毛球复盘", color = CourtGreen, style = MaterialTheme.typography.titleMedium)
-        Text("登录账号", style = MaterialTheme.typography.headlineMedium)
+        Text(when (account.phase) {
+            AccountPhase.RESTORING -> "正在恢复上次登录…"
+            AccountPhase.SIGNING_OUT -> "正在退出登录…"
+            else -> "登录账号"
+        }, style = MaterialTheme.typography.headlineMedium)
         Text(mode.label, color = Muted, style = MaterialTheme.typography.labelLarge)
-        if (host != null) {
+        if (account.phase == AccountPhase.RESTORING || account.phase == AccountPhase.SIGNING_OUT) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            account.message?.let { Text(it, color = Muted) }
+            if (account.phase == AccountPhase.RESTORING) BbaOutlinedButton(useOtherAccount, Modifier.fillMaxWidth()) {
+                Text("使用其他账号")
+            }
+        } else if (host != null) {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(host, color = Muted, style = MaterialTheme.typography.bodySmall)
@@ -141,7 +152,7 @@ internal fun LoginScreen(
                         },
                         enabled = !account.busy && validUser && validPassword,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text(if (account.busy) "正在连接" else "登录") }
+                    ) { Text(if (account.phase == AccountPhase.SIGNING_IN) "正在登录…" else "登录") }
                 }
             }
         } else {
@@ -151,6 +162,7 @@ internal fun LoginScreen(
             }
             account.message?.let { MessageCard(it) }
         }
-        ModeChoices(mode, if (host == null) modes.filterNot { it == RunMode.OFFLINE_DEMO } else modes, switch)
+        if (account.phase != AccountPhase.SIGNING_OUT)
+            ModeChoices(mode, if (host == null) modes.filterNot { it == RunMode.OFFLINE_DEMO } else modes, switch)
     }
 }

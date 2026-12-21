@@ -137,6 +137,22 @@ internal fun ReplayReport.visibleCharts(): List<ReportChart> =
 internal fun ReplayReport.hasUnassignedCharts(): Boolean =
     availableSides().size == 1 && charts.any { it.scope == null && it.side !in listOf("near", "far") }
 
+internal data class VisibleChartGroups(val overview: List<ReportChart>, val byRally: Map<String, List<ReportChart>>) {
+    val total get() = overview.size + byRally.values.sumOf { it.size }
+    val rallyTotal get() = byRally.values.sumOf { it.size }
+}
+
+internal fun ReplayReport.chartGroups(): VisibleChartGroups {
+    val validIds = rallies.groupBy(Rally::id).filterValues { it.size == 1 && it.single().endMs() != null }.keys
+    val visible = visibleCharts().distinctBy(ReportChart::name)
+    val (rally, overview) = visible.partition { it.rallyId in validIds }
+    return VisibleChartGroups(overview.map {
+        if (it.rallyId != null || it.scope == "rally") it.copy(rallyId = null, scope = "rally") else it
+    }, rally.groupBy { requireNotNull(it.rallyId) })
+}
+
+internal fun rallyDisplayLabel(index: Int, id: String) = "第 ${index + 1} 回合 · 编号 $id"
+
 internal fun ReplayReport.usesSingleSideSummary(): Boolean = !localDemo && availableSides().size == 1
 
 internal fun ReplayReport.singleSideSummary(side: String): List<String> {

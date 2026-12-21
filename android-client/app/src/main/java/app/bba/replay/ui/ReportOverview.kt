@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -34,15 +35,16 @@ internal fun sideColor(side: String?) = when (side) {
 
 @Composable
 internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: OkHttpClient,
-    initialItem: Int = 0, onChartOpen: () -> Unit = {}) {
+    initialItem: Int = 0, onChartOpen: () -> Unit = {}, browseRally: ((String) -> Unit)? = null) {
     var detail by remember { mutableStateOf<String?>(null) }
     var expandedSummary by rememberSaveable { mutableStateOf(false) }
     val sides = report.availableSides()
     val activePlayers = remember(report) { report.players.filter { it.side in sides } }
     val stats = remember(report) { rallyStats(report.rallies) }
     val validRallies = remember(report) { report.rallies.filter { it.endMs() != null }.sortedBy(Rally::startMs) }
-    val visibleCharts = remember(report) { report.visibleCharts().filter { it.rallyId == null } }
-    val hasRallyCharts = remember(report) { report.visibleCharts().any { it.rallyId != null } }
+    val charts = remember(report) { report.chartGroups() }
+    val orderedRallies = remember(report) { report.rallies.sortedBy(Rally::startMs) }
+    var chooseRally by remember { mutableStateOf(false) }
     var chart by remember { mutableStateOf<ReportChart?>(null) }
 
     LazyColumn(state = rememberLazyListState(initialFirstVisibleItemIndex = initialItem), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
@@ -57,6 +59,9 @@ internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: 
                 SummaryMetric("平均时长", summaryDuration(stats.averageMs), Modifier.weight(1f).fillMaxHeight())
                 SummaryMetric("最长时长", summaryDuration(stats.longestMs), Modifier.weight(1f).fillMaxHeight())
             }
+            if (browseRally != null && validRallies.isNotEmpty()) TextButton({
+                browseRally(validRallies.first().id)
+            }, Modifier.fillMaxWidth()) { Text("查看回合与观测完整性") }
             TextButton({ expandedSummary = !expandedSummary }, Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(vertical = 4.dp)) {
                 Text(if (expandedSummary) "收起比赛详情" else "展开比赛详情")
@@ -128,21 +133,36 @@ internal fun ReportOverview(report: ReplayReport, duration: Long?, mediaClient: 
             if (angles || phases) Text("二维关节角度与动作阶段见可用回合详情。", color = Muted)
         }
         item("charts") {
-            SectionTitle("运动图表")
+            SectionTitle("运动图表 · 共 ${charts.total} 张")
+            Text("概览 ${charts.overview.size} 张 · 回合专属 ${charts.rallyTotal} 张", color = Muted)
             if (report.hasUnassignedCharts()) {
                 Text("图表未标明近端或远端，暂不展示。", color = Muted)
             }
-            if (hasRallyCharts) Text("回合专属图表可在回合复盘中查看。", color = Muted)
-            if (visibleCharts.isEmpty() && !hasRallyCharts && !report.hasUnassignedCharts())
+            if (charts.byRally.isNotEmpty() && browseRally != null) BbaOutlinedButton({
+                if (charts.byRally.size == 1) browseRally(charts.byRally.keys.single()) else chooseRally = true
+            }, Modifier.fillMaxWidth()) { Text("查看回合专属图表") }
+            if (charts.total == 0 && !report.hasUnassignedCharts())
                 Text("当前分析范围暂无运动图表。", color = Muted)
-            visibleCharts.forEach { item -> ReportChartEntry(item) { onChartOpen(); chart = item } }
+            charts.overview.forEach { item -> ReportChartEntry(item) { onChartOpen(); chart = item } }
         }
     }
     detail?.let { value ->
         AlertDialog(onDismissRequest = { detail = null }, title = { Text("统计明细") },
             text = { Text(value) }, confirmButton = { TextButton({ detail = null }) { Text("关闭") } })
     }
-    chart?.takeIf { it in visibleCharts }?.let { ReportChartDialog(it, mediaClient) { chart = null } }
+    if (chooseRally && browseRally != null) AlertDialog(onDismissRequest = { chooseRally = false },
+        title = { Text("选择回合") }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                orderedRallies.forEachIndexed { index, rally ->
+                    charts.byRally[rally.id]?.let { entries ->
+                        TextButton({ chooseRally = false; browseRally(rally.id) }, Modifier.fillMaxWidth()) {
+                            Text("${rallyDisplayLabel(index, rally.id)} · ${entries.size} 张")
+                        }
+                    }
+                }
+            }
+        }, confirmButton = { TextButton({ chooseRally = false }) { Text("关闭") } })
+    chart?.takeIf { it in charts.overview }?.let { ReportChartDialog(it, mediaClient) { chart = null } }
 }
 
 private fun summaryDuration(ms: Long?): String =

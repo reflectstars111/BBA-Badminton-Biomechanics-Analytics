@@ -69,7 +69,7 @@ fun Page02Profile() = PreviewFrame {
 @PhonePreview
 @Composable
 fun Page03Login() = PreviewFrame {
-    LoginScreen(AccountState(busy = false), RunMode.TEST, "test.example.invalid",
+    LoginScreen(AccountState(phase = AccountPhase.INPUT), RunMode.TEST, "test.example.invalid",
         availableModes, {}, { _, _ -> })
 }
 

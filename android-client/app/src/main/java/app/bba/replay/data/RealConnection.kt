@@ -51,7 +51,7 @@ internal class RealConnection(
         require(sameOrigin(base, base) && base.query == null && base.fragment == null)
     }
 
-    val api: OkHttpClient = client().build()
+    val api: OkHttpClient = client().build().also { it.dispatcher.maxRequestsPerHost = 16 }
     val media: OkHttpClient = api.newBuilder().callTimeout(0, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS).build()
     val uploads: OkHttpClient = api.newBuilder().callTimeout(0, TimeUnit.SECONDS)

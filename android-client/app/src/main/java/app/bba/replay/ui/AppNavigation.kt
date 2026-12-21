@@ -177,9 +177,13 @@ internal fun AppNavigation(
                             }, Modifier.fillMaxWidth()) { Text("继续上次分析") }
                             if (draft.upload != null) Text("已上传录像 · 标定页可修改分析参数。", color = Muted,
                                 style = MaterialTheme.typography.bodySmall)
-                            TextButton({ abandon = true }) { Text("放弃分析草稿") }
+                            if (draft.resume == null) TextButton({ abandon = true }) { Text("放弃分析草稿") }
+                            else Text("未完成上传 · 继续分析可恢复服务器确认进度。", color = Muted,
+                                style = MaterialTheme.typography.bodySmall)
                         } else if (pending && draft.touched) {
                             Text("请先处理下方待确认的提交，草稿已保留。", color = Muted)
+                        } else if (!pending && workflow is RealWorkflowRepository && uploadPolicy(currentHealth).resumable) {
+                            TextButton(::openImport) { Text("未完成上传") }
                         }
                         recoveryError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     },

@@ -71,6 +71,7 @@ internal data class DraftRecord(
     val frame: Int? = null,
     val previewId: String? = null,
     val reference: List<Double>? = null,
+    val transfer: UploadResume? = null,
 ) {
     private fun matchesUploadAndOptions(preview: CourtPreview) =
         upload?.id == preview.uploadId &&
@@ -226,6 +227,8 @@ internal class AccountRecovery(context: Context, owner: String, private val acce
             resolver.releasePersistableUriPermission(Uri.parse(value), Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: RuntimeException) { /* Permission already expired or revoked by the provider. */ }
     }
+
+    fun releaseCandidate(uri: Uri) = synchronized(draftFilesLock) { releaseUnused(uri.toString()) }
 
     fun clear() {
         reportFile.delete()

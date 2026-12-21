@@ -40,6 +40,20 @@ internal class AccountFiles(context: Context, owner: String, val access: Account
     val journal = TaskJournal(context, owner, access)
     val recovery = AccountRecovery(context, recoveryOwner, access)
     private val cache = File(context.cacheDir, "account-$key")
+    private val resumeCache = File(context.noBackupFilesDir, "transfer-${localKey(recoveryOwner)}")
+
+    fun newResumeFile(retain: String?): File = access.access {
+        if (!resumeCache.isDirectory && !resumeCache.mkdirs()) throw IOException("Cannot create upload cache")
+        // A killed process may leave an incomplete copy before its fingerprint was stored.
+        resumeCache.listFiles().orEmpty().filter { it.name != retain && it.name.startsWith("video-") && it.name.endsWith(".tmp") }
+            .forEach { it.delete() }
+        File.createTempFile("video-", ".tmp", resumeCache)
+    }
+
+    fun resumeFile(name: String?): File? = name?.takeIf { it.matches(Regex("video-[a-zA-Z0-9_-]+\\.tmp")) }
+        ?.let { File(resumeCache, it) }?.takeIf { it.isFile }
+
+    fun removeResumeFile(name: String?) { resumeFile(name)?.delete() }
 
     fun temporaryUpload() = access.access {
         if (!cache.isDirectory && !cache.mkdirs()) throw IOException("Cannot create upload cache")
@@ -51,7 +65,9 @@ internal class AccountFiles(context: Context, owner: String, val access: Account
     fun clear() {
         journal.delete()
         recovery.clear()
-        if (cache.exists() && !cache.deleteRecursively()) throw IOException("Cannot clear account cache")
+        val cacheCleared = !cache.exists() || cache.deleteRecursively()
+        val resumeCleared = !resumeCache.exists() || resumeCache.deleteRecursively()
+        if (!cacheCleared || !resumeCleared) throw IOException("Cannot clear account cache")
     }
 }
 

@@ -10,6 +10,8 @@ import retrofit2.http.*
 internal data class Health(
     @param:Json(name = "max_upload_bytes") val maxBytes: Long,
     @param:Json(name = "retention_days") val retentionDays: Int,
+    @param:Json(name = "max_resumable_bytes") val maxResumableBytes: Long? = null,
+    @param:Json(name = "chunk_bytes") val chunkBytes: Int? = null,
 )
 
 internal data class Credentials(val username: String, val password: String)

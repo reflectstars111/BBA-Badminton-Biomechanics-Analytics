@@ -115,6 +115,7 @@ internal interface UploadApi {
 }
 
 internal class RealWorkflowRepository(private val connection: RealConnection) : WorkflowRepository {
+    val resumable = ResumableUpload(connection.base, connection.api)
     override val mediaClient get() = connection.media
     private val tasks = retrofit(connection.base, connection.api).create(TaskApi::class.java)
     private val uploads = retrofit(connection.base, connection.uploads).create(UploadApi::class.java)

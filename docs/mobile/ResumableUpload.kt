@@ -8,6 +8,7 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.random.Random
@@ -18,6 +19,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -55,7 +58,11 @@ internal data class VideoTransfer(
     val sha256: String,
     val state: String,
     val upload: UploadInfo?,
-)
+    @param:Json(name = "edge_permit") val edgePermit: String? = null,
+    val parallelism: Int = 3,
+) {
+    override fun toString() = "VideoTransfer(state=$state, receivedBytes=$receivedBytes)"
+}
 
 internal data class PartReceipt(val index: Int, val sha256: String, val duplicate: Boolean)
 
@@ -77,6 +84,15 @@ internal interface TransferApi {
         @Body bytes: RequestBody,
     ): Response<PartReceipt>
 
+    @PUT("fast-parts/{id}/{index}")
+    suspend fun fastPut(
+        @Path("id") id: String,
+        @Path("index") index: Int,
+        @Header("X-Part-SHA256") sha256: String,
+        @Header("X-BBA-Permit") permit: String,
+        @Body bytes: RequestBody,
+    ): Response<PartReceipt>
+
     @POST("transfers/{id}/complete")
     suspend fun complete(@Path("id") id: String, @Body body: RequestBody): Response<VideoTransfer>
 
@@ -94,6 +110,10 @@ internal class ResumableUpload(base: HttpUrl, authenticated: OkHttpClient) {
         .followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).build()
     private val api = retrofit(base, client).create(TransferApi::class.java)
+    // Keep the authenticated dispatcher so the account cleanup still cancels active calls.
+    private val fastApi = retrofit(base, client.newBuilder().callTimeout(75, TimeUnit.SECONDS)
+        .readTimeout(70, TimeUnit.SECONDS).build()).create(TransferApi::class.java)
+    private val normalSlots = Semaphore(3)
     private val emptyJson = "{}".toRequestBody("application/json".toMediaType())
 
     suspend fun pending() = retry { api.pending() }
@@ -106,14 +126,14 @@ internal class ResumableUpload(base: HttpUrl, authenticated: OkHttpClient) {
         response.errorBody()?.close()
     }
 
-    private suspend fun <T : Any> retry(request: suspend () -> Response<T>): T {
-        for (attempt in 0..7) {
+    private suspend fun <T : Any> retry(tries: Int = 8, request: suspend () -> Response<T>): T {
+        for (attempt in 0 until tries) {
             currentCoroutineContext().ensureActive()
             try {
                 return request().bodyOrThrow()
             } catch (e: IOException) {
                 currentCoroutineContext().ensureActive()
-                if (attempt == 7 || e is ProtocolFailure || e is SSLHandshakeException ||
+                if (attempt == tries - 1 || e is ProtocolFailure || e is SSLHandshakeException ||
                     e is SSLPeerUnverifiedException) throw e
                 val server = e as? ApiFailure
                 if (server != null && (server.retryable == false ||
@@ -149,7 +169,28 @@ internal class ResumableUpload(base: HttpUrl, authenticated: OkHttpClient) {
         val todo = (0 until row.parts).filterNot { it in confirmed }.iterator()
         val lock = Mutex()
         var sent = row.receivedBytes
-        repeat(workers) {
+        val failures = AtomicInteger(0)
+        val ticket = row.edgePermit?.takeIf { it.isNotBlank() }
+        val lanes = if (ticket != null) row.parallelism.coerceIn(1, 12) else 3
+        suspend fun send(index: Int, sha: String, body: RequestBody): PartReceipt {
+            if (ticket != null && failures.get() < 3) {
+                try {
+                    val receipt = retry(2) { fastApi.fastPut(row.id, index, sha, ticket, body) }
+                    failures.compareAndSet(1, 0)
+                    failures.compareAndSet(2, 0)
+                    return receipt
+                } catch (e: IOException) {
+                    currentCoroutineContext().ensureActive()
+                    if (e is SSLHandshakeException || e is SSLPeerUnverifiedException || e is ProtocolFailure) throw e
+                    if (e is ApiFailure && e.status in setOf(403, 404, 405)) failures.set(3)
+                    else if (e is ApiFailure && (e.retryable == false ||
+                        e.status !in setOf(408, 425, 429, 500, 502, 503, 504))) throw e
+                    else failures.incrementAndGet()
+                }
+            }
+            return normalSlots.withPermit { retry { api.put(row.id, index, sha, body) } }
+        }
+        repeat(minOf(workers, lanes)) {
             launch {
                 RandomAccessFile(file, "r").use { input ->
                     while (true) {
@@ -161,7 +202,7 @@ internal class ResumableUpload(base: HttpUrl, authenticated: OkHttpClient) {
                         input.readFully(data)
                         val sha = MessageDigest.getInstance("SHA-256").digest(data).toByteString().hex()
                         val body = data.toRequestBody("application/octet-stream".toMediaType())
-                        val receipt = retry { api.put(row.id, index, sha, body) }
+                        val receipt = send(index, sha, body)
                         if (receipt.index != index || receipt.sha256 != sha) throw ProtocolFailure()
                         lock.withLock {
                             sent += data.size
@@ -177,10 +218,10 @@ internal class ResumableUpload(base: HttpUrl, authenticated: OkHttpClient) {
     suspend fun upload(
         file: File,
         displayName: String,
-        workers: Int = 3,
+        workers: Int = 12,
         progress: (String, String, Long, Long) -> Unit = { _, _, _, _ -> },
     ): UploadInfo = withContext(Dispatchers.IO) {
-        require(workers in 1..3 && file.isFile && file.length() > 0)
+        require(workers in 1..12 && file.isFile && file.length() > 0)
         val request = TransferRequest(displayName, file.length(), fingerprint(file))
         var row = retry { api.start(request) }
         val id = row.id

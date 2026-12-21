@@ -74,9 +74,10 @@ function wait(ms, signal) {
   });
 }
 
-async function call(signal, path, method = "GET", body, hash, image = false) {
+async function call(signal, path, method = "GET", body, hash, image = false, permit = null) {
   const headers = {};
   if (token) headers.Authorization = "Bearer " + token;
+  if (permit) headers["X-BBA-Permit"] = permit;
   if (hash) {
     headers["Content-Type"] = "application/octet-stream";
     headers["X-Part-SHA256"] = hash;
@@ -84,13 +85,13 @@ async function call(signal, path, method = "GET", body, hash, image = false) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(body);
   }
-  const attempts = path.startsWith("/auth/") ? 1 : 8;
+  const attempts = permit ? 2 : (path.startsWith("/auth/") ? 1 : 8);
   for (let n = 0; n < attempts; n++) {
     signal.throwIfAborted();
     const req = new AbortController();
     const cancel = () => req.abort();
     signal.addEventListener("abort", cancel, {once: true});
-    const timer = setTimeout(cancel, hash || image ? 165000 : 30000);
+    const timer = setTimeout(cancel, permit ? 70000 : (hash || image ? 165000 : 30000));
     let backoff = 0, reason = "网络连接中断";
     try {
       const response = await fetch("/api/v1" + path, {
@@ -113,7 +114,7 @@ async function call(signal, path, method = "GET", body, hash, image = false) {
     }
     if (n === attempts - 1) throw new Error(reason + "。请稍后重试。");
     retries++;
-    message(reason + "，正在重试（" + (n + 1) + "/7）");
+    message(reason + "，正在重试（" + (n + 1) + "/" + (attempts - 1) + "）");
     await wait(Math.max(backoff, Math.random() * Math.min(30000, 1000 * 2 ** n) + 250), signal);
   }
 }
@@ -177,10 +178,40 @@ async function sendMissing(signal, row, file) {
   const seen = new Set(row.received);
   const missing = Array.from({length: row.parts}, (_, i) => i).filter(i => !seen.has(i));
   let next = 0, sent = row.received_bytes;
+  const started = performance.now();
+  let fast = Boolean(row.edge_permit), failures = 0;
+  const lanes = fast ? Math.min(12, Math.max(1, row.parallelism || 3)) : 3;
+  const normal = [Promise.resolve(), Promise.resolve(), Promise.resolve()];
+  let slot = 0;
+  async function put(i, bytes, hash) {
+    if (fast) {
+      try {
+        const receipt = await call(signal, "/fast-parts/" + row.transfer_id + "/" + i,
+          "PUT", bytes, hash, false, row.edge_permit);
+        failures = 0;
+        return receipt;
+      } catch (e) {
+        signal.throwIfAborted();
+        if (e.status && ![403, 404, 405].includes(e.status)) throw e;
+        if (e.status || ++failures >= 3) fast = false;
+      }
+    }
+    // Limit fallback traffic even when multiple accelerated requests fail together.
+    const n = slot++ % normal.length;
+    normal[n] = normal[n].then(() => call(signal,
+      "/transfers/" + row.transfer_id + "/parts/" + i, "PUT", bytes, hash));
+    return normal[n];
+  }
   function report() {
     progress(sent, file.size, mib(sent) + " / " + mib(file.size) +
       " · 已确认 " + seen.size + "/" + row.parts + " 片 · 重试 " + retries + " 次");
-    message("正在上传，请保持页面打开。");
+    const elapsed = (performance.now() - started) / 1000;
+    const speed = (sent - row.received_bytes) / Math.max(elapsed, .01);
+    const label = fast ? "加速上传" : "标准上传";
+    const eta = Math.ceil((file.size - sent) / Math.max(1, speed));
+    message(label + (elapsed > 3 && speed > 0 && eta > 0
+      ? " · " + mib(speed) + "/s · 预计剩余 " + Math.ceil(eta / 60) + " 分钟"
+      : "，请保持页面打开。"));
   }
   report();
   async function worker() {
@@ -189,7 +220,7 @@ async function sendMissing(signal, row, file) {
       const i = missing[next++], start = i * row.chunk_bytes;
       const bytes = await file.slice(start, start + row.chunk_bytes).arrayBuffer();
       const hash = await hashwasm.sha256(new Uint8Array(bytes));
-      const r = await call(signal, "/transfers/" + row.transfer_id + "/parts/" + i, "PUT", bytes, hash);
+      const r = await put(i, bytes, hash);
       signal.throwIfAborted();
       if (r.index !== i || r.sha256 !== hash) throw new Error("分片回执不匹配，请重试。");
       seen.add(i);
@@ -198,7 +229,7 @@ async function sendMissing(signal, row, file) {
       report();
     }
   }
-  await Promise.all(Array.from({length: Math.min(missing.length, 3)}, worker));
+  await Promise.all(Array.from({length: Math.min(missing.length, lanes)}, worker));
 }
 
 async function monitor(signal, row, file) {

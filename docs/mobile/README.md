@@ -1,6 +1,6 @@
 # BBA 手机端服务 v1
 
-**公网视频上传**优先使用 [分片上传与断点续传](resumable-upload.md) · [浏览器上传](https://bba-api.reflectstars.dev/api/v1/upload) · [Kotlin 示例](ResumableUpload.kt) · [Python 客户端](upload.py)
+**公网视频上传**支持自动选择 12 路加速和 3 路标准通道，部署见 [上传连接进程与边缘网关](edge/README.md)。优先使用 [分片上传与断点续传](resumable-upload.md) · [浏览器上传](https://bba-api.reflectstars.dev/api/v1/upload) · [Kotlin 示例](ResumableUpload.kt) · [Python 客户端](upload.py)
 
 [用户上传视频的选手关联、换边、预判及基线](personal-training.md) · [直接体验](https://bba-api.reflectstars.dev/api/v1/practice/play?mine=1)
 
@@ -46,7 +46,7 @@ python -m badminton_data_process.mobile upload-worker
 | 步骤 | 请求与行为 |
 | --- | --- |
 | 1. 身份 | POST /auth/login，传 username 和 password。用户名为 3 至 48 个英文字母、数字、点、短横线或下划线，忽略大小写。密码 12 至 128 字符。GET /auth/me 查看当前身份。POST /auth/logout 撤销当前会话。401 重新登录。POST /auth/register 默认返回 403。 |
-| 2. 录像 | 公网首选 POST /transfers → PUT /transfers/{key}/parts/{index} → POST /transfers/{key}/complete → GET /transfers/{key}。ready 后取 upload.upload_id。支持暂停、重传、跨进程恢复，详见[联调说明](resumable-upload.md)。 |
+| 2. 录像 | 公网首选 POST /transfers → 有 edge_permit 时 PUT /fast-parts/{key}/{index}，否则 PUT /transfers/{key}/parts/{index} → POST /transfers/{key}/complete → GET /transfers/{key}。ready 后取 upload.upload_id。支持暂停、重传、跨进程恢复，详见[联调说明](resumable-upload.md)。 |
 | 兼容旧客户端 | POST /uploads，单一 file 字段。支持 MP4、MOV、MKV、AVI。返回 201、upload_id、media_url 和实际解码参数。上传完成后会同步转码为 H.264 恒帧率 MP4 并清除原始临时文件，最多 3 小时。上传进度到 100% 后应显示“正在准备视频”，等待 201。此接口失败后需整包重传。 |
 | 3. 标定 | GET /uploads/{id}/preview?input_kind=clipped&view_kind=overhead，可加 frame 指定帧。image_url 为无叠线原图。reference_points 为空时手动标定，换机位、素材或代表帧后重新取得 preview_id。每次上传最多保存 32 种预览。 |
 | 4. 任务 | POST /analyses，发送下方请求体。必传 Idempotency-Key，建议随机 UUID。超时重发时复用，修改参数或主动重算时换新键。同键不同输入返回 409。每个账号最多 5 个未完成任务。 |

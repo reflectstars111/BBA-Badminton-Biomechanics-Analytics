@@ -1,0 +1,122 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "BBA Edge – optional accelerated PUT",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "https://bba-api.reflectstars.dev"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/api/v1/fast-parts/{key}/{index}": {
+      "put": {
+        "operationId": "uploadAcceleratedPart",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^u_[a-f0-9]{32}$"
+            }
+          },
+          {
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10239
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Part-SHA256",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-BBA-Permit",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "writeOnly": true
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Part persisted by the origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "index",
+                    "sha256",
+                    "duplicate"
+                  ],
+                  "properties": {
+                    "index": {
+                      "type": "integer"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "duplicate": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in again"
+          },
+          "403": {
+            "description": "Missing or expired permit. Refresh transfer or switch to standard PUT."
+          },
+          "503": {
+            "description": "No available lane or origin timeout. Retry with the same part index."
+          },
+          "default": {
+            "description": "Standard API error or upstream gateway error"
+          }
+        }
+      }
+    }
+  }
+}

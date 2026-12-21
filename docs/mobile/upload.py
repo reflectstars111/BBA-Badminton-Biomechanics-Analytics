@@ -38,6 +38,8 @@ class Client:
         self.stopped = threading.Event()
         self.standard_slots = threading.BoundedSemaphore(3)
         self.edge_disabled = threading.Event()
+        self.edge_lock = threading.Lock()
+        self.edge_failures = 0
 
     def call(self, method, path, tries=8, **kwargs):
         if not hasattr(self.local, "s"):
@@ -126,6 +128,8 @@ class Client:
                     tries=2,
                     headers={**headers, "X-BBA-Permit": state["edge_permit"]},
                 )
+                with self.edge_lock:
+                    self.edge_failures = 0
             except Rejected as exc:
                 if exc.status not in (403, 404, 405):
                     raise
@@ -133,6 +137,10 @@ class Client:
             except RuntimeError:
                 if self.stopped.is_set():
                     raise
+                with self.edge_lock:
+                    self.edge_failures += 1
+                    if self.edge_failures >= 3:
+                        self.edge_disabled.set()
         if r is None:
             if state.get("edge_permit") and self.retry:
                 self.retry("standard fallback")
@@ -150,6 +158,7 @@ class Client:
         print(f"Resuming {len(received)}/{s['parts']}", flush=True)
         self.stopped.clear()
         self.edge_disabled.clear()
+        self.edge_failures = 0
         workers = min(workers, s.get("parallelism", 3) if s.get("edge_permit") else 3)
         started = time.monotonic()
         sent = 0

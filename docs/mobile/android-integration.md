@@ -1,5 +1,7 @@
 # Android 真实联调指南
 
+**公网加速已上线**。建会话和查询进度时解析 `edge_permit` 与 `parallelism`。有凭据时使用 [加速 PUT](edge/openapi.json)，最多 12 路，并为 OkHttp 配置足够的单主机并发数。无凭据或加速失败时保留相同片号，降到 3 路标准 PUT。不要仅把原 URL 的并发数调高。
+
 **先接入 [大文件分片上传](resumable-upload.md)**。公网视频走 `transfers`，以 状态为 `ready` 时的 `upload` 的内容对接原有标定。可用 [浏览器](https://bba-api.reflectstars.dev/api/v1/upload) 或 [命令行](upload.py) 验证。Android 参考 [ResumableUpload.kt](ResumableUpload.kt)。
 
 **用户上传比赛**请优先接入[个人预判、自动换边与比赛基线](personal-training.md)。[浏览器联调入口](https://bba-api.reflectstars.dev/api/v1/practice/play?mine=1) 默认选择已完成的个人比赛。标定、任务、报告接口保持兼容。

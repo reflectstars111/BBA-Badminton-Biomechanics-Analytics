@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -59,9 +60,10 @@ internal fun TrainingScreen(
     var exportConfirm by remember(repository) { mutableStateOf<TrainingAthlete?>(null) }
     var exportBatch by remember(repository) { mutableStateOf<ExportBatch?>(null) }
     var exportRequest by remember(repository) { mutableStateOf<ExportBatch?>(null) }
-    var exportFeedback by remember(repository, selectedId) { mutableStateOf<String?>(null) }
+    var fileFeedback by remember(repository, selectedId) { mutableStateOf<String?>(null) }
     val currentSelectedId by rememberUpdatedState(selectedId)
     val selected = diary?.athletes?.singleOrNull { it.id == selectedId }
+    val listState = rememberLazyListState()
 
     suspend fun load() {
         busy = true
@@ -80,21 +82,25 @@ internal fun TrainingScreen(
     }
     LaunchedEffect(repository) { load() }
 
-    fun change(action: suspend () -> TrainingDiary, success: String, done: (TrainingDiary) -> Unit = {}) {
+    fun change(action: suspend () -> TrainingDiary, success: String, fileExchange: Boolean = false,
+        done: (TrainingDiary) -> Unit = {}) {
         if (busy || !repository.isOpen) return
         busy = true
         notice = null
         error = null
+        if (fileExchange) fileFeedback = null
         scope.launch {
             try {
                 val updated = action()
                 diary = updated
                 done(updated)
-                notice = if (repository.demonstration) "演示记录已更新" else success
+                if (fileExchange) fileFeedback = success
+                else notice = if (repository.demonstration) "演示记录已更新" else success
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 error = trainingError(failure)
+                if (fileExchange) fileFeedback = error
                 if (failure is TrainingChanged) {
                     try { diary = repository.read() }
                     catch (cancelled: CancellationException) { throw cancelled }
@@ -110,6 +116,7 @@ internal fun TrainingScreen(
         val request = importRequest
         importRequest = null
         if (request == null || uri == null || !repository.isOpen) {
+            if (request != null && uri == null) fileFeedback = "导入已取消。"
             busy = false
             return@rememberLauncherForActivityResult
         }
@@ -126,7 +133,7 @@ internal fun TrainingScreen(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                error = trainingError(failure)
+                fileFeedback = trainingError(failure)
             } finally {
                 busy = false
             }
@@ -137,7 +144,7 @@ internal fun TrainingScreen(
         exportBatch = null
         exportRequest = null
         busy = false
-        exportFeedback = "$reason 已保存 ${batch.saved}/${batch.files.size} 份。"
+        fileFeedback = "$reason 已保存 ${batch.saved}/${batch.files.size} 份。"
     }
 
     LaunchedEffect(selectedId) {
@@ -178,10 +185,10 @@ internal fun TrainingScreen(
                 val next = request.copy(saved = request.saved + 1)
                 if (next.saved == next.files.size) {
                     exportBatch = null
-                    exportFeedback = "已完成全部 ${next.files.size} 份训练 JSON 导出。"
+                    fileFeedback = "已完成全部 ${next.files.size} 份训练 JSON 导出。"
                 } else {
                     exportBatch = next
-                    exportFeedback = "已保存 ${next.saved}/${next.files.size} 份，可继续保存下一份。"
+                    fileFeedback = "已保存 ${next.saved}/${next.files.size} 份，可继续保存下一份。"
                 }
             } catch (cancelled: CancellationException) {
                 stopExport(request, "导出已取消。")
@@ -200,7 +207,7 @@ internal fun TrainingScreen(
             stopExport(batch, "导出已取消。")
             return
         }
-        exportFeedback = "正在保存第 ${batch.nextNumber}/${batch.files.size} 份…"
+        fileFeedback = "正在保存第 ${batch.nextNumber}/${batch.files.size} 份…"
         exportRequest = batch
         busy = true
         try { exportPicker.launch(batch.fileName) }
@@ -212,7 +219,7 @@ internal fun TrainingScreen(
         exportConfirm = null
         notice = null
         error = null
-        exportFeedback = "正在准备导出文件…"
+        fileFeedback = "正在准备导出文件…"
         busy = true
         scope.launch {
             val files = try {
@@ -223,7 +230,7 @@ internal fun TrainingScreen(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                exportFeedback = trainingError(failure)
+                fileFeedback = trainingError(failure)
                 return@launch
             } finally {
                 busy = false
@@ -232,15 +239,21 @@ internal fun TrainingScreen(
             val batch = ExportBatch(athlete.id, files)
             exportBatch = batch
             if (files.size == 1) saveExportPart(batch)
-            else exportFeedback = "训练记录超过单份上限，需分 ${files.size} 份导出。"
+            else fileFeedback = "训练记录超过单份上限，需分 ${files.size} 份导出。"
         }
     }
 
     Scaffold(topBar = {
         TopAppBar(title = { Text("训练记录") },
-            navigationIcon = { IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回我的") } })
+            navigationIcon = { IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回我的") } },
+            actions = {
+                if (selected != null && !repository.demonstration) TextButton({
+                    // The status and trainer items precede the single file exchange card.
+                    scope.launch { listState.scrollToItem(2) }
+                }) { Text("文件交换") }
+            })
     }) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(), contentPadding = PaddingValues(16.dp),
+        LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(), state = listState, contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 if (repository.demonstration) Text("演示记录 · 仅本次体验", color = CourtGreen,
@@ -285,6 +298,43 @@ internal fun TrainingScreen(
                     val athlete = selected
                     val history = athlete.history(goal)
                     val progress = athlete.progress(goal)
+                    item {
+                        OutlinedCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("文件交换", style = MaterialTheme.typography.titleMedium)
+                                if (repository.demonstration) {
+                                    Text("演示记录仅在本次会话中使用，文件导入与导出不可用。", color = Muted)
+                                } else {
+                                    Text("全部目标 ${athlete.rows.count { it.kind == "practice" }} 条 · 当前目标 ${history.size} 条",
+                                        style = MaterialTheme.typography.labelLarge, color = CourtGreen)
+                                    Text("导入导出范围为当前训练者的全部训练目标。", color = Muted,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    Text("训练记录仅在本机保存。Web 端须先确认选手身份，选手名与训练昵称需完全一致，且不能为“对手”。比赛基线暂不导入。",
+                                        color = Muted, style = MaterialTheme.typography.bodySmall)
+                                    Text("BBA-drills-v1 JSON · 每份最多 1,000,000 字节，超限分批导出。",
+                                        color = Muted, style = MaterialTheme.typography.bodySmall)
+                                    fileFeedback?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodyMedium) }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton({
+                                            importRequest = ImportRequest(requireNotNull(diary), athlete)
+                                            error = null
+                                            notice = null
+                                            fileFeedback = null
+                                            busy = true
+                                            try { importPicker.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }
+                                            catch (_: Exception) {
+                                                importRequest = null
+                                                busy = false
+                                                fileFeedback = "无法打开文件选择器。"
+                                            }
+                                        }, Modifier.weight(1f), enabled = !busy) { Text("导入 JSON") }
+                                        OutlinedButton({ exportConfirm = athlete; error = null }, Modifier.weight(1f),
+                                            enabled = !busy) { Text("导出 JSON") }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     item {
                         Text("训练目标", style = MaterialTheme.typography.titleMedium)
                         TrainingGoalPicker(goal, !busy, selectGoal)
@@ -346,27 +396,6 @@ internal fun TrainingScreen(
                         }
                     }
                     item {
-                        Text("文件交换", style = MaterialTheme.typography.titleMedium)
-                        if (repository.demonstration) Text("演示记录仅在本次会话中使用，文件导入与导出不可用。", color = Muted)
-                        else {
-                            Text("训练记录仅在本机保存。Web 端须先确认选手身份，选手名与训练昵称需完全一致，且不能为“对手”。比赛基线暂不导入。",
-                                color = Muted, style = MaterialTheme.typography.bodySmall)
-                            Text("BBA-drills-v1 JSON · 每份最多 1,000,000 字节，超限分批导出。",
-                                color = Muted, style = MaterialTheme.typography.bodySmall)
-                            exportFeedback?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodyMedium) }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton({
-                                    importRequest = ImportRequest(requireNotNull(diary), athlete)
-                                    error = null
-                                    notice = null
-                                    busy = true
-                                    try { importPicker.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }
-                                    catch (_: Exception) { importRequest = null; busy = false; error = "无法打开文件选择器。" }
-                                }, Modifier.weight(1f), enabled = !busy) { Text("导入 JSON") }
-                                OutlinedButton({ exportConfirm = athlete; error = null }, Modifier.weight(1f),
-                                    enabled = !busy) { Text("导出 JSON") }
-                            }
-                        }
                         HorizontalDivider(Modifier.padding(vertical = 8.dp))
                         TextButton({ deletion = TrainingDelete(athlete); error = null },
                             enabled = !busy && athlete.rows.isNotEmpty()) {
@@ -436,7 +465,8 @@ internal fun TrainingScreen(
     }
 
     importPreview?.let { plan ->
-        AlertDialog(onDismissRequest = { if (!busy) importPreview = null }, title = { Text("确认导入训练记录") },
+        fun cancelImport() { importPreview = null; error = null; fileFeedback = "导入已取消。" }
+        AlertDialog(onDismissRequest = { if (!busy) cancelImport() }, title = { Text("确认导入训练记录") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("即将导入给 ${plan.player}")
@@ -450,10 +480,13 @@ internal fun TrainingScreen(
             },
             confirmButton = {
                 TextButton({
-                    if (plan.additions.isEmpty()) importPreview = null
-                    else change({ repository.applyImport(plan) }, "已导入 ${plan.additions.size} 条训练自记。") { importPreview = null }
+                    if (plan.additions.isEmpty()) {
+                        importPreview = null
+                        fileFeedback = "没有新增训练自记，重复 ${plan.duplicates} 条，跳过比赛基线 ${plan.skippedMatches} 条。"
+                    } else change({ repository.applyImport(plan) }, "已导入 ${plan.additions.size} 条训练自记。",
+                        fileExchange = true) { importPreview = null }
                 }, enabled = !busy && selectedId == plan.athleteId) { Text(if (plan.additions.isEmpty()) "关闭" else "确认导入") }
-            }, dismissButton = { TextButton({ importPreview = null; error = null }, enabled = !busy) { Text("取消") } })
+            }, dismissButton = { TextButton(::cancelImport, enabled = !busy) { Text("取消") } })
     }
 
     exportConfirm?.let { athlete ->

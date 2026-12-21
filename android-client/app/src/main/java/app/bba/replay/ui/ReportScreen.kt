@@ -69,7 +69,7 @@ internal fun ReportScreen(
     var muted by rememberSaveable(id) { mutableStateOf(false) }
     var savedRevision by rememberSaveable(id) { mutableIntStateOf(report.revision) }
     var savedScope by rememberSaveable(id) { mutableStateOf(report.scope) }
-    var rallyContext by remember(id) { mutableStateOf(RallyReviewContext()) }
+    var rallyContext by remember(id) { mutableStateOf(valid?.rally ?: RallyReviewContext()) }
     var appliedReport by remember(id, repository) { mutableStateOf(report) }
     var appliedSequence by remember(id, repository) { mutableStateOf(state.update?.sequence) }
     var notice by remember(id) { mutableStateOf(when {
@@ -84,7 +84,7 @@ internal fun ReportScreen(
         else state.update?.takeIf { savedScope == report.scope && it.kind in setOf(ReportUpdateKind.REVIEW, ReportUpdateKind.REVIEW_CHECK) }
             ?.bookmark ?: ReplayBookmark()
     }
-    fun saveBookmark(bookmark: ReplayBookmark) {
+    fun saveBookmark(bookmark: ReplayBookmark, debounceMs: Long = 0) {
         sourceMs = bookmark.sourceMs
         analysisMs = bookmark.analysisMs
         analysisSelected = bookmark.track == VideoTrack.ANALYSIS
@@ -93,11 +93,12 @@ internal fun ReportScreen(
         savedRevision = appliedReport.revision
         savedScope = appliedReport.scope
         if (!appliedReport.localDemo) recovery?.saveAsync(ReportResume(appliedReport.id, appliedReport.revision, bookmark.track,
-            bookmark.sourceMs, bookmark.analysisMs, tab, side ?: appliedReport.availableSides().firstOrNull(), appliedReport.scope))
+            bookmark.sourceMs, bookmark.analysisMs, tab, side ?: appliedReport.availableSides().firstOrNull(), appliedReport.scope,
+            rallyContext), debounceMs)
     }
     val session = rememberReplaySession(appliedReport.sourceUrl, appliedReport.analysisVideoUrl, repository.mediaClient,
         initialBookmark, localDemo = appliedReport.localDemo, timeline = appliedReport.videoTimeline,
-        sessionKey = id, onSave = ::saveBookmark)
+        sessionKey = id, onSave = { saveBookmark(it) })
     LaunchedEffect(session, state.loading, state.reviewing, state.update?.sequence) {
         if (state.loading || state.reviewing) {
             session.lockControls(true)
@@ -149,10 +150,28 @@ internal fun ReportScreen(
         } else if (mode.isReal && session.failure == MediaFailure.EXPIRED && !session.recoveryExhausted) refreshMedia()
         else model.refresh()
     }
-    ReportPage(state.copy(report = appliedReport), repository.mediaClient, session, mode, tab, { tab = it },
+    val contextReport = appliedReport
+    fun contextCurrent() = contextReport.id == appliedReport.id && contextReport.revision == appliedReport.revision &&
+        contextReport.scope == appliedReport.scope
+    ReportPage(state.copy(report = appliedReport), repository.mediaClient, session, mode, tab, {
+        if (contextCurrent() && tab != it) {
+            tab = it
+            saveBookmark(session.bookmark(), debounceMs = 250)
+        }
+    },
         fullscreen, { fullscreen = !fullscreen }, back, model::ask, model::retry, model::changeSide, ::refreshReport,
-        resumeNotice = notice, initialSide = side, onSideSelected = { side = it }, rallyContext = rallyContext,
-        onRallyContext = { rallyContext = it }, reviewPreview = previewReview,
+        resumeNotice = notice, initialSide = side, onSideSelected = {
+            if (contextCurrent() && side != it) {
+                side = it
+                saveBookmark(session.bookmark(), debounceMs = 250)
+            }
+        }, rallyContext = rallyContext,
+        onRallyContext = {
+            if (contextCurrent() && rallyContext != it) {
+                rallyContext = it
+                saveBookmark(session.bookmark(), debounceMs = 250)
+            }
+        }, reviewPreview = previewReview,
         reviewAction = if (reviewAvailable && state.reviewUnavailable == null && !state.reviewCheckRequired && !state.loading && !state.reviewing) {
             { op, rally, frame ->
                 session.pause()

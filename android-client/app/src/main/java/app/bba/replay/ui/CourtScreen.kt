@@ -31,6 +31,46 @@ import java.io.IOException
 import java.io.File
 import java.util.Locale
 
+internal data class CaptureCheckPresentation(
+    val frame: Int, val summary: String?, val suggestions: List<String>, val canContinue: Boolean,
+) {
+    val frameLabel get() = "对应代表帧 $frame"
+    val suggestionLabel get() = if (canContinue) "拍摄建议，可继续标定" else "拍摄建议"
+}
+
+internal fun captureCheckPresentation(preview: CourtPreview, canContinue: Boolean): CaptureCheckPresentation {
+    // Strip only the heading emitted by coach_media.capture_check, including repeated prefixes.
+    val heading = Regex("^(?:\\*\\*)?试拍自检(?:\\*\\*)?")
+    var summary = preview.captureCheck.orEmpty().trim()
+    while (true) {
+        val prefix = heading.find(summary) ?: break
+        summary = summary.removeRange(prefix.range).trimStart { it.isWhitespace() || it == ':' || it == '：' }
+    }
+    return CaptureCheckPresentation(preview.frame, summary.takeIf { it.isNotBlank() },
+        preview.warnings.map { it.trim() }.filter { it.isNotBlank() }, canContinue)
+}
+
+@Composable
+private fun CaptureCheckSection(preview: CourtPreview, ready: Boolean) {
+    val check = remember(preview, ready) { captureCheckPresentation(preview, ready) }
+    if (check.summary == null && check.suggestions.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("试拍自检", style = MaterialTheme.typography.titleMedium)
+        Text(check.frameLabel, color = Muted, style = MaterialTheme.typography.labelMedium)
+        check.summary?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        if (check.suggestions.isNotEmpty()) {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(check.suggestionLabel, style = MaterialTheme.typography.titleSmall)
+                    check.suggestions.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun CourtScreen(
     draft: AnalysisDraft,
@@ -267,8 +307,7 @@ internal fun CourtForm(
             if (recovery != null && current.id != recovery.request.previewId) {
                 Text("已获取新代表帧，请在当前画面重新核对四角。", color = Muted)
             }
-            current.captureCheck?.let { Text(it, color = Muted) }
-            current.warnings.forEach { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            CaptureCheckSection(current, ready)
             if (mock) Text("模拟服务使用固定代表帧，换帧与拍摄质量检查由真实服务提供。", color = Muted)
             if (!mock) {
                 val frameCount = uploadFrameCount?.takeIf { it > 0 }

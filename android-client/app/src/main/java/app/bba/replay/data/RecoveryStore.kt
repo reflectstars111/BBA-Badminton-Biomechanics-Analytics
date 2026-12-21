@@ -15,6 +15,29 @@ import kotlinx.coroutines.flow.map
 
 internal fun recoveryOwner(mode: RunMode, service: String, userId: String) = "${mode.name}|$service|$userId"
 
+// Shared by the existing review UI and the per-account bookmark; all values are plain data.
+internal data class RallyReviewContext(
+    val panel: Int = 0, val rallyId: String? = null, val side: String? = null,
+    val turnSide: String? = null, val opener: String? = null, val outcome: TurnOutcome? = null,
+) {
+    fun forReport(report: ReplayReport): RallyReviewContext {
+        val sides = report.availableSides()
+        val opposition = report.canReviewOpposition()
+        val validTurnSide = turnSide?.takeIf { opposition && it in sides }
+        val turns = if (opposition) report.turnEvidence().filter {
+            validTurnSide == null || it.side == validTurnSide
+        } else emptyList()
+        val validOpener = opener?.takeIf { label -> turns.any { (it.opener ?: "待核") == label } }
+        val byOpener = turns.filter { validOpener == null || (it.opener ?: "待核") == validOpener }
+        return copy(
+            panel = if (panel == 1 && opposition) 1 else 0,
+            rallyId = rallyId?.takeIf { id -> report.rallies.singleOrNull { it.id == id }?.endMs() != null },
+            side = side?.takeIf { it in sides }, turnSide = validTurnSide, opener = validOpener,
+            outcome = outcome?.takeIf { result -> byOpener.any { it.outcome == result } },
+        )
+    }
+}
+
 internal data class ReportResume(
     val taskId: String,
     val revision: Int,
@@ -24,6 +47,7 @@ internal data class ReportResume(
     val tab: Int,
     val side: String? = null,
     val scope: String? = null,
+    val rally: RallyReviewContext? = null,
 ) {
     fun matches(report: ReplayReport) = taskId == report.id && revision == report.revision &&
         (scope == null || scope == report.scope) && report.sourceUrl.isNotBlank()
@@ -34,6 +58,7 @@ internal data class ReportResume(
         analysisMs = if (report.analysisVideoUrl.isNullOrBlank()) 0 else analysisMs.coerceAtLeast(0),
         tab = tab.coerceIn(0, 2),
         side = side?.takeIf { it in report.availableSides() },
+        rally = rally?.forReport(report),
     )
 }
 

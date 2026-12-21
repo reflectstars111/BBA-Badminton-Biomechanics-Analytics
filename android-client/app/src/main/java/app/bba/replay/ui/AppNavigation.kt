@@ -153,8 +153,20 @@ internal fun AppNavigation(
                             sessionNotice?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
                             logout?.let { TextButton(it) { Text("使用其他账号") } }
                         }
-                        recent?.let { saved ->
-                            Button({ nav.navigate("report/${Uri.encode(saved.taskId)}?resume=true") }, Modifier.fillMaxWidth()) {
+                        if (recent != null) {
+                            Button({
+                                scope.launch {
+                                    try {
+                                        val latest = recovery?.report?.read()
+                                        if (nav.currentDestination?.route != "matches") return@launch
+                                        if (latest != null) {
+                                            recent = latest
+                                            nav.navigate("report/${Uri.encode(latest.taskId)}?resume=true") { launchSingleTop = true }
+                                        } else recent = null
+                                    } catch (cancelled: CancellationException) { throw cancelled }
+                                    catch (_: Exception) { recoveryError = "无法读取上次复盘记录。" }
+                                }
+                            }, Modifier.fillMaxWidth()) {
                                 Text("继续上次复盘")
                             }
                         }
@@ -235,9 +247,12 @@ internal fun AppNavigation(
                 navArgument("resume") { type = NavType.BoolType; defaultValue = false },
             )) {
                 val id = requireNotNull(it.arguments?.getString("id"))
+                val resumeSnapshot = remember(it) {
+                    recent?.takeIf { saved -> saved.taskId == id && it.arguments?.getBoolean("resume") == true }
+                }
                 ReportScreen(id, reports, environment.mode, activity,
                     recovery = recovery?.report?.takeIf { environment.mode.isReal },
-                    restored = recent?.takeIf { saved -> saved.taskId == id && it.arguments?.getBoolean("resume") == true }) {
+                    restored = resumeSnapshot) {
                     nav.popBackStack()
                 }
             }

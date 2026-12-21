@@ -1,5 +1,7 @@
 # Android 真实联调指南
 
+标定完成后请按[整场比赛分析与进度联调](match-analysis.md)提交一次任务，保留 analysis_id，等 report_ready 后读取报告。双卡调度由服务器完成。
+
 **上传完成后立即跟进 [视频准备与标定](video-preparation.md)**。complete 后前 5 次每隔 1 秒查询状态，之后间隔 5 秒。ready 时立即取 upload.upload_id 请求标定预览。兼容视频会保留原视频流，界面统一显示“正在准备视频”。
 
 **公网加速已上线**。建会话和查询进度时解析 `edge_permit` 与 `parallelism`。有凭据时使用 [加速 PUT](edge/openapi.json)，最多 12 路，并为 OkHttp 配置足够的单主机并发数。无凭据或加速失败时保留相同片号，降到 3 路标准 PUT。不要仅把原 URL 的并发数调高。

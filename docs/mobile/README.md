@@ -1,5 +1,7 @@
 # BBA 手机端服务 v1
 
+标定完成后请按[整场比赛分析与进度联调](match-analysis.md)提交一次任务，保留 analysis_id，等 report_ready 后读取报告。双卡调度由服务器完成。
+
 **上传后标定**支持[原画重封装和双卡硬件转码](video-preparation.md)。返回 ready 即可进入标定。
 
 **公网视频上传**支持自动选择 12 路加速和 3 路标准通道，部署见 [上传连接进程与边缘网关](edge/README.md)。优先使用 [分片上传与断点续传](resumable-upload.md) · [浏览器上传](https://bba-api.reflectstars.dev/api/v1/upload) · [Kotlin 示例](ResumableUpload.kt) · [Python 客户端](upload.py)

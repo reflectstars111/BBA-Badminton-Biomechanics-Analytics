@@ -1,5 +1,7 @@
 # BBA 羽毛球复盘 App 前端交付说明
 
+标定完成后请按[整场比赛分析与进度联调](mobile/match-analysis.md)提交一次任务，保留 analysis_id，等 report_ready 后读取报告。双卡调度由服务器完成。
+
 2026 年 12 月 21 日更新。公网视频请接入[加速上传与分片续传](mobile/resumable-upload.md)，可先通过[浏览器上传](https://bba-api.reflectstars.dev/api/v1/upload)验证。真实后端已在 [功能分支](https://github.com/reflectstars111/BBA-Badminton-Biomechanics-Analytics/tree/feature/tactical-agent) 实现。请按 [服务启动与联调说明](mobile/README.md) 和 [OpenAPI v1](mobile/openapi.json) 接入，初版 Word 与模拟器保留用于需求讨论和离线开发。
 
 **首版目标**　球员用手机选一段单打录像，确认球场后提交。离开 App 再回来，能找到同一份报告。点开“吊球后为什么转为被动？”，播放器定位到本方起手、对方接球、本方第三拍，用户能看懂下一次练什么。

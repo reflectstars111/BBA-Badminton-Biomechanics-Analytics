@@ -77,6 +77,7 @@ internal fun AppNavigation(
 ) {
     val workflow = environment.workflow
     val reports = environment.repository
+    val annotated = if (environment.mode.isReal) (reports as? RealReportRepository)?.annotatedPractice else null
     val recovery = files?.recovery
     var draft by remember { mutableStateOf(AnalysisDraft(recovery = recovery)) }
     var recent by remember { mutableStateOf<ReportResume?>(null) }
@@ -232,7 +233,13 @@ internal fun AppNavigation(
             }
             composable("profile") { ProfileScreen(environment, username, host, modes, switchMode, logout,
                 openTraining = training?.let { { nav.navigate("training") { launchSingleTop = true } } },
-                sessionNotice = sessionNotice) }
+                sessionNotice = sessionNotice,
+                openAnnotatedPractice = annotated?.let { { nav.navigate("annotated-practice") { launchSingleTop = true } } },
+                openMatchBaseline = annotated?.let { { nav.navigate("match-baseline") { launchSingleTop = true } } }) }
+            if (annotated != null) {
+                composable("annotated-practice") { AnnotatedPracticeScreen(annotated) { nav.popBackStack() } }
+                composable("match-baseline") { MatchBaselineScreen(annotated) { nav.popBackStack() } }
+            }
             if (training != null) composable("training") {
                 TrainingScreen(training, trainingAthlete, { trainingAthlete = it }, trainingGoal, { trainingGoal = it },
                     back = { nav.popBackStack() })
@@ -453,6 +460,8 @@ internal fun ProfileScreen(
     logout: (() -> Unit)?,
     openTraining: (() -> Unit)? = null,
     sessionNotice: String? = null,
+    openAnnotatedPractice: (() -> Unit)? = null,
+    openMatchBaseline: (() -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -485,6 +494,15 @@ internal fun ProfileScreen(
                 Text("训练记录", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(if (environment.offline) "离线教学 · 临时训练自记" else "本机训练自记 · 观察训练达成率变化", color = Muted)
                 Button(openTraining, Modifier.fillMaxWidth()) { Text("进入训练记录") }
+            }
+        }
+        if (openAnnotatedPractice != null && openMatchBaseline != null) Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("标注比赛练习", style = MaterialTheme.typography.titleMedium)
+                Text("独立第三拍对照题与跨场标注基线", color = Muted)
+                Button(openAnnotatedPractice, Modifier.fillMaxWidth()) { Text("真实对照") }
+                BbaOutlinedButton(openMatchBaseline, Modifier.fillMaxWidth()) { Text("比赛基线") }
             }
         }
         ModeChoices(environment.mode, modes, switchMode)

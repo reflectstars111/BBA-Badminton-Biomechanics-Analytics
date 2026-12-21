@@ -65,9 +65,9 @@ class WorkflowTransportTest {
                     server.enqueue(MockResponse().setBody(
                         """{"upload_id":"u1","preview_id":"p1","input_kind":"${kind.wire}","view_kind":"${view.wire}","frame":45,"width":1280,"height":720,"media_url":"/api/v1/media/demo","reference_points":[0.3,0.2,0.7,0.2,1.1,1.1,-0.1,1.1],"warnings":[]}"""
                     ))
-                    val preview = api.preview("u1", kind.wire, view.wire, 45).bodyOrThrow()
+                    val preview = api.preferredPreview("u1", options, 45)
                     val request = AnalysisRequest(preview, options, requireNotNull(preview.reference))
-                    assertEquals("/api/v1/uploads/u1/preview?input_kind=${kind.wire}&view_kind=${view.wire}&frame=45",
+                    assertEquals("/api/v1/uploads/u1/preview?input_kind=${kind.wire}&view_kind=${view.wire}&frame=45&image_format=jpeg",
                         server.takeRequest().path)
                     server.enqueue(MockResponse().setResponseCode(202).setBody(
                         """{"analysis_id":"a1","status":"queued","stage":null,"progress_pct":null,"eta_s":null,"reason":null,"report_ready":false}"""

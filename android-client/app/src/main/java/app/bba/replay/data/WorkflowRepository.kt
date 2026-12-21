@@ -25,6 +25,9 @@ data class UploadInfo(
     @param:Json(name = "frame_count") val frameCount: Int,
     @param:Json(name = "duration_ms") val durationMs: Long,
     @param:Json(name = "retention_days") val retentionDays: Int? = null,
+    @param:Json(name = "preparation_method") val preparationMethod: String? = null,
+    @param:Json(name = "gpu_count") val gpuCount: Int? = null,
+    @param:Json(name = "preparation_ms") val preparationMs: Long? = null,
 )
 
 data class CourtPreview(
@@ -70,6 +73,7 @@ data class AnalysisTask(
     val revision: Int? = null,
 ) {
     val active: Boolean get() = status == "queued" || status == "running"
+    val canOpenReport: Boolean get() = reportReady && status in setOf("success", "partial")
 }
 
 data class TaskPage(val items: List<AnalysisTask>, @param:Json(name = "next_cursor") val cursor: String?)
@@ -98,6 +102,7 @@ internal interface TaskApi {
         @Query("input_kind") input: String,
         @Query("view_kind") view: String,
         @Query("frame") frame: Int?,
+        @Query("image_format") imageFormat: String? = "jpeg",
     ): Response<CourtPreview>
 
     @POST("analyses")
@@ -114,6 +119,32 @@ internal interface UploadApi {
     suspend fun upload(@Part file: MultipartBody.Part): Response<UploadInfo>
 }
 
+internal suspend fun TaskApi.preferredPreview(id: String, options: CaptureOptions, frame: Int?): CourtPreview {
+    val response = preview(id, options.input.wire, options.view.wire, frame, "jpeg")
+    if (response.code() in setOf(400, 415, 422)) {
+        val detail = response.errorBody()?.source()?.peek()?.readUtf8().orEmpty()
+        val rejected = runCatching {
+            val json = moshi.adapter(Map::class.java).fromJson(detail)
+            val error = json?.get("error") as? Map<*, *>
+            val code = error?.get("code") as? String
+            val message = error?.get("message") as? String ?: ""
+            val validation = json?.get("detail") as? List<*>
+            code in setOf("BAD_IMAGE_FORMAT", "UNSUPPORTED_IMAGE_FORMAT", "INVALID_IMAGE_FORMAT") ||
+                (code in setOf("UNKNOWN_PARAMETER", "INVALID_PARAMETER", "UNSUPPORTED_FORMAT") &&
+                    (message.contains("image_format") || message.contains("jpeg", ignoreCase = true))) ||
+                validation.orEmpty().any { item ->
+                    val loc = (item as? Map<*, *>)?.get("loc") as? List<*>
+                    loc == listOf("query", "image_format")
+                }
+        }.getOrDefault(false)
+        if (rejected) {
+            response.errorBody()?.close()
+            return preview(id, options.input.wire, options.view.wire, frame, null).bodyOrThrow()
+        }
+    }
+    return response.bodyOrThrow()
+}
+
 internal class RealWorkflowRepository(private val connection: RealConnection) : WorkflowRepository {
     val resumable = ResumableUpload(connection.base, connection.api)
     override val mediaClient get() = connection.media
@@ -124,7 +155,7 @@ internal class RealWorkflowRepository(private val connection: RealConnection) : 
         uploads.upload(requireNotNull(file)).bodyOrThrow()
 
     override suspend fun preview(uploadId: String, options: CaptureOptions, frame: Int?): CourtPreview {
-        val preview = tasks.preview(uploadId, options.input.wire, options.view.wire, frame).bodyOrThrow()
+        val preview = tasks.preferredPreview(uploadId, options, frame)
         if (preview.uploadId != uploadId || preview.inputKind != options.input.wire ||
             preview.viewKind != options.view.wire || preview.imageUrl == null ||
             (frame != null && preview.frame != frame)

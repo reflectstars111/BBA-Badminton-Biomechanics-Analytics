@@ -169,6 +169,20 @@ internal fun ReportScreen(
         else model.refresh()
     }
     val contextReport = appliedReport
+    var identity by remember(repository, appliedReport.id, appliedReport.revision, appliedReport.scope) {
+        mutableStateOf<ReportIdentity?>(null)
+    }
+    var identityChecked by remember(repository, appliedReport.id, appliedReport.revision, appliedReport.scope) { mutableStateOf(false) }
+    LaunchedEffect(repository, appliedReport.id, appliedReport.revision, appliedReport.scope, tab) {
+        val real = repository as? RealReportRepository
+        if (tab == 1 && mode.isReal && appliedReport.scope == "dual_side" && real != null && !identityChecked) {
+            try {
+                identity = real.annotatedPractice.identity(appliedReport.id).takeIf { it.matches(appliedReport) }
+                identityChecked = true
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { identityChecked = true }
+        }
+    }
     fun contextCurrent() = contextReport.id == appliedReport.id && contextReport.revision == appliedReport.revision &&
         contextReport.scope == appliedReport.scope
     ReportPage(state.copy(report = appliedReport), repository.mediaClient, session, mode, tab, {
@@ -192,7 +206,7 @@ internal fun ReportScreen(
                     saveBookmark(session.bookmark())
                 }
             }
-        }, reviewPreview = previewReview,
+        }, reviewPreview = previewReview, identity = identity,
         reviewAction = if (reviewAvailable && state.reviewUnavailable == null && !state.reviewCheckRequired && !state.loading && !state.reviewing) {
             { op, rally, frame ->
                 session.pause()
@@ -234,6 +248,7 @@ internal fun ReportPage(
     resumeNotice: String? = null, initialSide: String? = null, onSideSelected: (String?) -> Unit = {},
     rallyContext: RallyReviewContext? = null, onRallyContext: ((RallyReviewContext) -> RallyReviewContext) -> Unit = {},
     reviewPreview: Boolean = false, reviewAction: ((ReviewOp, String?, Long?) -> Unit)? = null,
+    identity: ReportIdentity? = null,
     videoSurface: @Composable () -> Unit,
 ) {
     val report = state.report
@@ -447,7 +462,8 @@ internal fun ReportPage(
                                             info = false
                                             practiceOpen = true
                                         }
-                                    } else null, browseRallyId = browseRallyId, onBrowseHandled = { browseRallyId = null })
+                                    } else null, browseRallyId = browseRallyId, onBrowseHandled = { browseRallyId = null },
+                                    identity = identity)
                                 2 -> CoachTab(report, state, session, ask, retry, switch, refresh, initialBodyItem,
                                     initialCoachClip, initialCoachOffsetPx, initialSide, onSideSelected)
                             }

@@ -261,6 +261,7 @@ internal fun TaskDetailContent(
                         Text("${percent.toInt()}%", style = MaterialTheme.typography.headlineLarge,
                             fontWeight = FontWeight.SemiBold, color = CourtGreen)
                         LinearProgressIndicator({ (percent / 100).toFloat() }, Modifier.fillMaxWidth())
+                        if (percent >= 99) Text("等待服务器完成校验与报告整理。", color = Muted)
                     } else if (state.active) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                         if (state.status == "running") Text("进度待服务端更新", color = Muted)
@@ -273,7 +274,7 @@ internal fun TaskDetailContent(
                 }
             }
             state.reason?.takeIf(String::isNotBlank)?.let { MessageCard(it) }
-            if (state.reportReady) Button(openReport, Modifier.fillMaxWidth()) { Text("查看报告") }
+            if (state.canOpenReport) Button(openReport, Modifier.fillMaxWidth()) { Text("查看报告") }
             if (state.status == "rejected") {
                 if (state.calibrationRecovery(parameters) != null) {
                     Button(recoverCalibration, Modifier.fillMaxWidth()) { Text("返回标定并修正") }

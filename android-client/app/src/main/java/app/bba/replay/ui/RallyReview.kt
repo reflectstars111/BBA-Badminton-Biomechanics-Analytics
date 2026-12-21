@@ -31,7 +31,8 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
     mediaClient: OkHttpClient, initialPanel: Int = 0, initialItem: Int = 0,
     initialContext: RallyReviewContext? = null, onContext: ((RallyReviewContext) -> RallyReviewContext) -> Unit = {},
     reviewPreview: Boolean = false, reviewAction: ((ReviewOp, String?, Long?) -> Unit)? = null,
-    openPractice: (() -> Unit)? = null, browseRallyId: String? = null, onBrowseHandled: () -> Unit = {}) {
+    openPractice: (() -> Unit)? = null, browseRallyId: String? = null, onBrowseHandled: () -> Unit = {},
+    identity: ReportIdentity? = null) {
     // The report owns the review selection. Previews without a report owner use local state.
     var previewContext by remember(report.id, report.revision, report.scope) {
         mutableStateOf(RallyReviewContext(panel = initialPanel).forReport(report))
@@ -109,6 +110,12 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
                     }, color = Muted)
                     Text("点击单拍定位并暂停。", color = Muted, style = MaterialTheme.typography.bodySmall)
                     SideFilters(report.availableSides(), selectedSide, { selected -> changeContext { it.copy(side = selected) } }, "全部拍次")
+                    identity?.takeIf { it.matches(report) }?.let { mapped ->
+                        mapped.observedChanges(report).forEach { change ->
+                            Text("已观察换边 · 原片帧 ${change.beforeEndFrame} 至 ${change.afterStartFrame} · 近端 ${mapped.players[change.nearBefore]} → ${mapped.players[change.nearAfter]}",
+                                color = Muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     if (rallies.isEmpty()) Text("暂无可复盘回合。", color = Muted)
                 }
                 itemsIndexed(rallies, key = { _, rally -> rally.id }) { index, rally ->
@@ -123,6 +130,9 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
                                 Column(Modifier.weight(1f)) {
                                     Text(rallyDisplayLabel(index, rally.id), style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.SemiBold)
+                                    identity?.names(report, rally.id)?.let { (near, far) ->
+                                        Text("近端 $near · 远端 $far", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                    }
                                     if (isCurrent) Text("当前播放回合", color = CourtGreen, style = MaterialTheme.typography.labelMedium)
                                 }
                                 TextButton({

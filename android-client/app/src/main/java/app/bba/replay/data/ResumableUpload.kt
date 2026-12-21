@@ -23,6 +23,7 @@ import retrofit2.http.*
 
 internal const val DEFAULT_UPLOAD_CAP = 2L * 1024 * 1024 * 1024
 internal const val MAX_CHUNK_BYTES = 8 * 1024 * 1024
+internal fun preparationPollDelay(attempt: Int) = if (attempt < 5) 1000L else 5000L
 internal data class UploadPolicy(val resumable: Boolean, val cap: Long)
 
 internal fun uploadPolicy(health: Health?, available: Boolean = true): UploadPolicy {
@@ -266,6 +267,7 @@ internal class ResumableUpload(base: HttpUrl, authenticated: OkHttpClient) {
             save(saved)
             val fastFailures = AtomicInteger()
             var rounds = 0
+            var preparationPolls = 0
             var retryProcessing = row.state == "failed" && row.error == "PROCESSING_FAILED"
             while (true) {
                 row.validate(saved)
@@ -291,7 +293,7 @@ internal class ResumableUpload(base: HttpUrl, authenticated: OkHttpClient) {
                         row = complete(row)
                     }
                     "queued", "processing" -> {
-                        delay(5000)
+                        delay(preparationPollDelay(preparationPolls++))
                         row = status(row.id)
                     }
                     "failed" -> {

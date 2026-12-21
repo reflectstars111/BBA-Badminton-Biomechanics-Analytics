@@ -395,7 +395,7 @@ internal fun ImportScreen(
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text(if (metered && large) "当前网络可能产生较多流量" else "确认上传录像") },
-            text = { Text("将所选录像传输至 $host 并等待服务器转码。") },
+            text = { Text("将所选录像传输至 $host 并等待服务器准备视频。") },
             confirmButton = { Button({ confirm = false; begin() }) { Text("开始上传") } },
             dismissButton = { TextButton({ confirm = false }) { Text("取消") } },
         )
@@ -468,7 +468,7 @@ internal fun ImportForm(
             }
         }
         if (!mock) {
-            Text(if (draft.upload == null) "视频将上传至 $host，用于转码、球场标定和比赛分析。仅上传你有权处理的录像。"
+            Text(if (draft.upload == null) "视频将上传至 $host，用于视频准备、球场标定和比赛分析。仅上传你有权处理的录像。"
                 else "已上传素材将用于球场标定和比赛分析。", color = Muted)
             Text(uploadLimitText(health, healthStatus, draft.upload?.retentionDays, policy), color = Muted)
             if (healthStatus != HealthStatus.CURRENT || health == null) {
@@ -487,12 +487,13 @@ internal fun ImportForm(
                         mock -> "正在获取模拟素材"
                         current == null -> "正在读取视频，准备上传"
                         current.stage != "receiving" -> transferStage(current.stage)
-                        progress == 1.0 -> "已传输，等待服务器转码"
+                        progress == 1.0 -> "文件已传完，正在准备视频"
                         else -> "正在上传录像"
                     }, style = MaterialTheme.typography.titleMedium)
                     if (progress != null) {
                         Text(percentage(progress), color = CourtGreen, style = MaterialTheme.typography.headlineMedium)
                         Text("${formatBytes(current.sent)} / ${formatBytes(current.total)}", color = Muted)
+                        if (progress == 1.0) Text("文件已传完，视频准备完成后可标定。", color = Muted)
                     }
                     if (progress != null && progress < 1) {
                         LinearProgressIndicator({ progress.toFloat() }, Modifier.fillMaxWidth())
@@ -569,8 +570,8 @@ private fun uploadLimitExceeded(health: Health?, policy: UploadPolicy) = if (hea
 private fun transferStage(state: String) = when (state) {
     "checking" -> "正在核对文件"
     "receiving" -> "正在上传录像"
-    "queued" -> "等待服务器处理"
-    "processing" -> "服务器校验与转码"
+    "queued" -> "等待处理"
+    "processing" -> "正在准备视频"
     "ready" -> "可进行球场标定"
     "failed" -> "处理未完成"
     else -> "等待上传"

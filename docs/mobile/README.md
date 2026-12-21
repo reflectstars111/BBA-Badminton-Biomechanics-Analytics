@@ -1,5 +1,7 @@
 # BBA 手机端服务 v1
 
+[用户上传视频的选手关联、换边、预判及基线](personal-training.md) · [直接体验](https://bba-api.reflectstars.dev/api/v1/practice/play?mine=1)
+
 Android 0.9.3+ 请先读[真实预判与比赛基线](practice.md)。通用联调请读[新版教练、回放、图表和回合质量说明](android-integration.md)。[电脑端验证脚本](check_api.py)覆盖两个账号的媒体隔离和双向时间定位。
 
 客户端连接 FastAPI。API 校验账号与资源归属，接收视频并生成标定预览，任务和报告写入本机 SQLite。独立 worker 领取任务，调用与 WebUI 相同的 `submit_web_analysis`、`CoachSession` 和技战术模块。停止手机 App 或重启 API 不会取消正在运行的 worker。

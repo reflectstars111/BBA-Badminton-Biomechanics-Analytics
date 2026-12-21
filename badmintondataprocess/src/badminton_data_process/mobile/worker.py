@@ -11,7 +11,7 @@ from ..core.schemas import STAGE_ORDER
 from ..webui.adapter import submit_web_analysis, WebAnalysisRequest
 from ..webui.app import estimate_remaining_seconds
 from .schemas import Report
-from . import metadata
+from . import match_profile, metadata
 from .reports import project, report_status, ReviewSession, run_path
 
 LOG = logging.getLogger("bba.mobile")
@@ -121,6 +121,7 @@ def execute(store, job):
         video = run / raw["match"]["analysis_video"]
         result["timeline"] = metadata.video_timeline(video, result["rallies"])
         metadata.add_quality(run, result["rallies"])
+        features = match_profile.prepare(run, folder / "source.mp4", result, upload)
         with store.connect(True) as db:
 
             def register(path, mime):
@@ -133,6 +134,7 @@ def execute(store, job):
             }
             result["chart_metadata"] = list(metadata.charts(result["charts"], result["rallies"], result["scope"]))
             state, reason = report_status(result)
+            db.execute("INSERT INTO match_profiles(job,features) VALUES(?,?)", (job["id"],features))
             db.execute(
                 """UPDATE jobs SET status=?,stage='demo_rendering',progress=100,reason=?,
                           report=?,revision=1,updated=? WHERE id=?""",

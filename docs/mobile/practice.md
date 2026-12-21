@@ -2,6 +2,8 @@
 
 项目组可在手机或电脑打开[在线练习](https://bba-api.reflectstars.dev/api/v1/practice/play)，使用单独发放的账号。页面和原生客户端共享进度。接口基址为 `https://bba-api.reflectstars.dev/api/v1/`。除登录和网页外均带 Bearer 令牌。以下路径相对该基址，响应里的媒体路径则从站点根路径解析。[OpenAPI](openapi.json) 给出完整字段。
 
+**个人上传支持已上线。** 请参阅[个人比赛训练 API](personal-training.md)。下文描述公开标注题库，两类成绩独立。
+
 ## 原生端接入
 
 Android 0.9.2 的离线教学、普通报告观察题继续走原有逻辑。建议在训练页新增“真实对照”和“比赛基线”入口。服务器给出独立的标注对照题，`method=annotated_three_shot_v1`。不要在 Android 把标注题伪装成模型验证通过的 PairCandidate，或放宽 strictPracticePair。答题前没有第三拍信息，需单独建 DTO。题目按账号、bank_id 和 id 识别，切换账号清理播放器、答案与缓存。

@@ -75,6 +75,14 @@ CREATE TABLE IF NOT EXISTS practice_progress (
  owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
  question TEXT NOT NULL, previews INTEGER NOT NULL DEFAULT 0,
  choice TEXT CHECK(choice IN ('A','B','UNSURE')), PRIMARY KEY(owner,question));
+CREATE TABLE IF NOT EXISTS match_profiles (
+ job TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+ features TEXT NOT NULL, mapping TEXT, version INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS match_progress (
+ job TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+ peer TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+ question TEXT NOT NULL, previews INTEGER NOT NULL DEFAULT 0, choice TEXT,
+ PRIMARY KEY(job,peer,question));
 CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(status,created);
 CREATE INDEX IF NOT EXISTS jobs_history ON jobs(owner,created,id);
 """

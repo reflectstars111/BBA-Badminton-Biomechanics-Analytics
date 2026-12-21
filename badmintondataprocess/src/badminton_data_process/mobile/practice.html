@@ -17,16 +17,28 @@ form{max-width:430px;margin:7vh auto;padding:26px}input,form button{width:100%;m
 table{border-collapse:collapse;width:100%;text-align:left;margin:1em 0}td,th{border-bottom:1px solid #e5efea;padding:9px 3px}
 [hidden]{display:none!important}
 @media(max-width:620px){#clips{grid-template-columns:1fr}section{padding:12px}main{padding:12px}button{font-size:14px;padding:10px}#vote{position:sticky;bottom:0;background:#fff;padding:7px 0}video{max-height:27vh}}
+select{max-width:100%;min-width:0}#source,#peer{width:100%;margin:6px 0}#sides{max-height:36vh;overflow:auto}#sides label{padding:4px 0}summary{cursor:pointer;color:#00634d}#vote{flex-wrap:wrap}#vote button{white-space:nowrap;min-width:65px}#clips.single{grid-template-columns:1fr}#notice:empty{display:none}article{overflow-wrap:anywhere}
 </style>
 <main>
 <header><strong><b>BBA</b>　羽毛球战术训练</strong><button id="out" hidden>退出登录</button></header>
 <p id="msg" role="alert"></p>
-<form id="login"><small>独立场次对照练习</small><h1>第三拍，谁更主动？</h1>
-<p>用团队账号登录，对照安赛龙与雷兰曦两场比赛的真实回合。</p>
+<form id="login"><small>个人比赛 · 独立场次对照</small><h1>第三拍预判</h1>
+<p>登录后选择已分析的比赛，练习预判，查看选手换边和比赛基线。</p>
 <label>账号<input id="name" required autocomplete="username"></label>
 <label>密码<input id="pass" required type="password" autocomplete="current-password"></label>
 <button class="primary">进入训练</button></form>
 <div id="app" hidden>
+<section><label>选择比赛<select id="source"></select></label><select hidden id="peer" aria-label="对照场次"></select>
+<small id="empty" hidden>还没有已完成的报告。在客户端上传并完成分析后，可在这里练习。</small></section>
+<div id="work" hidden>
+<section id="mapping" hidden><details><summary id="details"></summary>
+<p id="switches"></p><p id="candidates"></p>
+<div id="edit"><small>默认第一回合近端为选手 1。需要跨场对照时，两场填写相同的选手昵称，按真实场次分别命名。同场剪辑请填同一场次。</small>
+<input id="p1" aria-label="选手 1" placeholder="选手 1 昵称（选填）" maxlength="40">
+<input id="p2" aria-label="选手 2" placeholder="选手 2 昵称（选填）" maxlength="40">
+<input id="tag" aria-label="场次" placeholder="场次，例如 12 月训练赛第一场" maxlength="64">
+<div id="sides"></div><button id="save">保存选手及站位</button></div></details>
+<p id="notice"></p></section>
 <nav><button id="train" class="primary">第三拍预判</button><button id="stats">比赛基线</button></nav>
 <section id="quiz">
 <div class="line"><select id="which" aria-label="选择题目"></select><b id="score"></b></div>
@@ -38,21 +50,21 @@ table{border-collapse:collapse;width:100%;text-align:left;margin:1em 0}td,th{bor
 <section id="base" hidden><div class="line"><h2>比赛基线</h2><select id="player" aria-label="选择选手"></select></div>
 <div id="tables"></div>
 <p>连续施压看施压后第三拍能否继续主动。创造机会看均势或受压起手能否使对手受压。守转攻看受压起手后第三拍能否转为主动。</p>
-<small>统计覆盖经核对的标注回合。分母为符合各项条件的三拍窗口数，窗口可以重叠。不同场次分开统计。</small>
+<small>统计覆盖有效回合。分母为符合各项条件的三拍窗口数，窗口可以重叠。不同场次分开统计。</small>
 </section>
-<small>数据来自 iLearn-Lab / FineBadminton-20K。主动权按击球类型与战术标签估计，计分反映与参考判断的一致性。供项目组联调。</small>
+<small id="note"></small></div>
 </div></main>
 <script>
-const $=id=>document.getElementById(id), buttons=[...document.querySelectorAll('[data-v]')]
+const $=id=>document.getElementById(id)
 let token='',card,base,index=0,epoch=0,urls=[],seen=new Set(),busy=false
 function message(e){$('msg').textContent=e.message||String(e)}
 function el(tag,text){const n=document.createElement(tag);n.textContent=text;return n}
 function clearMedia(){epoch++;urls.forEach(u=>URL.revokeObjectURL(u));urls=[];$('clips').replaceChildren()}
-function reset(){token='';card=base=null;clearMedia();$('app').hidden=$('out').hidden=true;$('login').hidden=false;$('login').reset();$('tables').replaceChildren();$('msg').textContent=''}
-async function api(path,body,media=false){
+function reset(){serial++;historyItems=[];$('source').replaceChildren();$('peer').replaceChildren();$('work').hidden=true;token='';card=base=null;clearMedia();$('app').hidden=$('out').hidden=true;$('login').hidden=false;$('login').reset();$('tables').replaceChildren();$('msg').textContent=''}
+async function api(path,body,media=false,method='POST'){
  const headers=token?{Authorization:'Bearer '+token}:{}
  if(body)headers['Content-Type']='application/json'
- const r=await fetch(path,{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error'})
+ const r=await fetch(path,{method:body?method:'GET',headers,body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error'})
  if(!r.ok){if(r.status===401)reset();throw Error((await r.json().catch(()=>null))?.error?.message||'连接失败，请重新加载')}
  if(r.status!==204)return media?r.blob():r.json()
 }
@@ -62,57 +74,140 @@ function tables(){
  const id=$('player').value
  $('tables').replaceChildren()
  for(const s of base.sources){
+  if(!id||!s.players?.[id]&&personal())continue
   const rows=base.records.filter(r=>r.match_id===s.match_id&&r.player_id===id)
   const a=el('article',''),t=el('table','')
   a.append(el('b',s.event+' · '+s.day),el('div',s.rallies.length+' 个回合 · 对阵 '+base.players[Object.keys(base.players).find(k=>k!==id)]))
+  if(!rows.length)a.append(el('p','没有满足起手条件的样本。'))
   const head=el('tr','');for(const h of ['指标','成功 / 样本','达成率'])head.append(el('th',h));t.append(head)
   for(const r of rows){const tr=el('tr','');for(const x of [{keep:'连续施压',create:'创造机会',escape:'守转攻'}[r.k],r.success+' / '+r.total,(100*r.success/r.total).toFixed(1)+'%'])tr.append(el('td',x));t.append(tr)}
-  const ends=s.rallies.filter((r,i,l)=>!i||l[i-1].near!==r.near).map(r=>'第'+r.game+'局'+(r.near===id?'近端':'远端'))
+  const ends=s.rallies.filter((r,i,l)=>!i||l[i-1].near!==r.near).map(r=>(r.game?'第'+r.game+'局':'回合 '+r.rally_id+' ')+(r.near===id?'近端':'远端'))
   a.append(t,el('small','样本站位　'+ends.join(' → ')));$('tables').append(a)
  }
 }
 $('player').onchange=tables
-function lock(){buttons.forEach(b=>b.disabled=busy||seen.size!==2)}
+function lock(){document.querySelectorAll('[data-v]').forEach(b=>b.disabled=busy||seen.size!==card?.questions[index]?.clips.length)}
 async function show(){
  clearMedia();const version=epoch;seen=new Set();lock()
  $('msg').textContent=''
- const q=card.questions[index],r=q.result
+ const q=card.questions[index]
+ for(const id of ['which','score','vote','next'])$(id).hidden=!q
+ if(!q){$('title').textContent='暂无可用预判题';$('hint').textContent=card.reasons?.join(' ')||'请查看比赛基线。';return}
+ const r=q.result,single=q.clips.length===1
+ $('clips').classList.toggle('single',single)
+ $('vote').replaceChildren(...(single?['ACTIVE','EVEN','PRESSURED','UNSURE']:['A','B','UNSURE']).map(k=>{const b=el('button',labels[k]);b.dataset.v=k;b.className=k==='UNSURE'?'':'primary';return b}))
+ lock()
  $('which').replaceChildren(...card.questions.map((p,i)=>new Option('第 '+(i+1)+' / '+card.questions.length+' 题'+(p.result?' · 已答':''),i)))
  $('which').value=index
  $('score').textContent='答对 '+card.correct+' / '+card.counted+'　待核 '+card.skipped
- $('title').textContent=card.players[q.player_id]+'（'+(q.side==='near'?'近端':'远端')+'）哪一段第三拍更主动？'
- $('hint').textContent=r?(r.correct===null?'待核，不计分':r.correct?'判断一致':'再看一次第三拍')+' · 参考答案 '+r.answer+'，已解锁完整片段。':'分别播完两段再选择。可以反复看前两拍，每题首次提交后锁定。'
+ $('title').textContent=card.players[q.player_id]+'（'+(q.side==='near'?'近端':'远端')+(single?'）第三拍处于什么状态？':'）哪一段第三拍更主动？')
+ $('hint').textContent=r?(r.correct===null?'待核，不计分':r.correct?'判断一致':'再看一次第三拍')+' · 参考答案 '+(single?labels[r.answer]:r.answer)+'，已解锁完整片段。':(single?'看完前两拍再判断第三拍。':'分别播完两段再选择。')+'每题首次提交后锁定。'
  $('vote').hidden=!!r
  await Promise.all((r?r.clips:q.clips).map(async c=>{
   const box=el('div',''),title=el('b',c.slot),v=el('video','')
   box.append(title,v);$('clips').append(box);v.controls=true;v.playsInline=true;v.muted=true
+  if(single)title.textContent=r?'三拍回放':'前两拍'
   if(r){title.textContent+=' · '+base.sources.find(s=>s.match_id===c.match_id).event;box.append(el('small',c.strokes.map((s,i)=>s+'（'+c.levels[i]+'）').join(' → ')))}
-  v.onended=()=>{if(version===epoch&&!r){seen.add(c.slot);title.textContent=c.slot+' · 已看';lock()}}
+  v.onended=()=>{if(version===epoch&&!r){seen.add(c.slot);title.textContent=(single?'前两拍':c.slot)+' · 已看';lock()}}
   const data=await api(c.replay_url||c.preview_url,null,true)
   if(version!==epoch)return
   v.src=URL.createObjectURL(data);urls.push(v.src)
  }))
 }
 const root='/api/v1/practice'
+let endpoint=root,filter='',serial=0,historyItems=[]
+const labels={A:'A 更主动',B:'B 更主动',ACTIVE:'主动',EVEN:'均势',PRESSURED:'受压',UNSURE:'待核'}
+const personal=()=>endpoint!==root
+function fileLabel(id){
+ const job=historyItems.find(x=>x.analysis_id===id)
+ return job?job.file_name+' · '+id.slice(-5):id
+}
+function settings(){
+ const p=card.profile,s=card.settings
+ $('mapping').hidden=!p
+ $('notice').textContent=''
+ $('note').textContent=p?'个人练习使用本次上传的连续击球证据，结果为系统估计，和公开标注题分开计分。':'数据来自 iLearn-Lab / FineBadminton-20K，标注规则用于项目组联调。'
+ if(!p)return
+ $('notice').textContent=[...card.reasons,card.windows+' 个有效三拍窗口'].join(' ')
+ $('details').textContent=(p.method==='catalog'?'样本已核验':p.identity_confirmed?'已绑定选手':'本场估计')+' · '+p.rallies.length+' 个已关联回合 · '+p.changes.length+' 次换边'
+ $('switches').textContent=p.changes.map(x=>(x.before_end_frame/p.fps).toFixed(1)+'–'+(x.after_start_frame/p.fps).toFixed(1)+' 秒间近端从 '+p.players[x.near_before]+' 换为 '+p.players[x.near_after]).join('；')
+ $('edit').hidden=['catalog','unavailable'].includes(p.method)
+ $('p1').value=s.players?.[0]||'';$('p2').value=s.players?.[1]||'';$('tag').value=s.match
+ const sides=new Map(p.rallies.map(r=>[r.rally_id,p.players[r.near]]))
+ $('sides').replaceChildren()
+ for(const id of [...sides.keys(),...p.unresolved_rallies].sort()){
+  const row=el('label',id+' · 近端 '+(sides.get(id)||'待确认')),select=el('select','')
+  row.className='line';select.dataset.rid=id
+  select.append(new Option('自动',''),new Option('选手 1','1'),new Option('选手 2','2'))
+  select.value=s.near_by_rally[id]||'';row.append(select);$('sides').append(row)
+ }
+ $('candidates').textContent=card.candidates.map(c=>fileLabel(c.analysis_id)+(c.status==='confirmed_pair'?' · 名称一致':' · 服装相似，需核对')).join(' / ')
+}
+function personalBase(d){
+ return {players:d.players,records:d.records,sources:[d.profile,d.peer].filter(Boolean).map(s=>({...s,event:fileLabel(s.analysis_id),day:'上传分析'}))}
+}
+async function load(){
+ const seq=++serial
+ clearMedia();$('work').hidden=true;$('msg').textContent='正在读取…'
+ const id=$('source').value,against=$('peer').value
+ endpoint=id?'/api/v1/analyses/'+id+'/training':root
+ filter=id&&against?'?against='+against:''
+ const d=await api(endpoint+filter)
+ const info=id?personalBase(d):await api(root+'/baselines')
+ if(seq!==serial||!token)return
+ card=d;base=info
+ $('work').hidden=false
+ $('player').replaceChildren(...Object.entries(base.players).map(([k,v])=>new Option(v,k)))
+ $('player').hidden=!Object.keys(base.players).length
+ settings();tables();tab(false);index=Math.max(0,card.questions.findIndex(q=>!q.result));await show()
+}
+$('source').onchange=()=>{
+ const id=$('source').value
+ $('peer').hidden=!id
+ $('peer').replaceChildren(new Option('单场预判',''),...historyItems.filter(h=>h.analysis_id!==id).map(h=>new Option('对照 '+fileLabel(h.analysis_id),h.analysis_id)))
+ load().catch(message)
+}
+$('peer').onchange=()=>load().catch(message)
+$('save').onclick=async()=>{
+ const names=[$('p1').value.trim(),$('p2').value.trim()],body={...card.settings,match:$('tag').value.trim(),players:names.some(Boolean)?names:null,near_by_rally:{}}
+ for(const n of $('sides').querySelectorAll('select'))if(n.value)body.near_by_rally[n.dataset.rid]=Number(n.value)
+ if(!confirm('保存选手与场次后，相关练习进度将重新计算。继续吗？'))return
+ try{
+  const seq=serial
+  await api(endpoint+'/identity',body,false,'PUT')
+  if(seq===serial)await load()
+ }catch(e){message(e)}
+}
 $('login').onsubmit=async e=>{
  e.preventDefault();const b=$('login').querySelector('button');b.disabled=true
  try{
   token=(await api('/api/v1/auth/login',{username:$('name').value,password:$('pass').value})).access_token
   $('pass').value='';$('out').hidden=false
-  ;[card,base]=await Promise.all([api(root),api(root+'/baselines')])
+  const jobs=[];let cursor=''
+  do{
+   const page=await api('/api/v1/analyses?limit=50'+(cursor?'&cursor='+encodeURIComponent(cursor):''))
+   jobs.push(...page.items.filter(h=>h.report_ready));cursor=page.next_cursor
+  }while(cursor&&token)
   if(!token)return
+  historyItems=jobs
+  $('source').replaceChildren(new Option('公开标注 · 安赛龙 vs 雷兰曦',''),...jobs.map(h=>new Option(fileLabel(h.analysis_id),h.analysis_id)))
+  const params=new URLSearchParams(location.search),target=params.get('analysis')
+  if(target&&jobs.some(j=>j.analysis_id===target))$('source').value=target
+  else if(params.has('mine')&&jobs.length)$('source').value=jobs[0].analysis_id
+  $('empty').hidden=!!jobs.length
   $('app').hidden=false;$('login').hidden=true
-  $('player').replaceChildren(...Object.entries(base.players).map(([k,v])=>new Option(v,k)))
-  tables();tab(false);index=Math.max(0,card.questions.findIndex(q=>!q.result));await show()
+  $('source').onchange()
  }catch(e){message(e)}finally{b.disabled=false}
 }
 $('which').onchange=()=>{index=Number($('which').value);show().catch(message)}
 $('next').onclick=()=>{index=(index+1)%card.questions.length;show().catch(message)}
-$('retry').onclick=async()=>{try{card=await api(root);await show()}catch(e){message(e)}}
-for(const b of buttons)b.onclick=async()=>{
- if(busy||seen.size!==2)return
- busy=true;lock();const session=token
- try{const updated=await api(root+'/'+card.questions[index].id+'/answer',{choice:b.dataset.v});if(token===session){card=updated;await show()}}
+$('retry').onclick=()=>load().catch(message)
+$('vote').onclick=async event=>{
+ const value=event.target.dataset.v
+ if(!value||busy||seen.size!==card.questions[index].clips.length)return
+ busy=true;lock();const seq=serial
+ try{const updated=await api(endpoint+'/'+card.questions[index].id+'/answer'+filter,{choice:value})
+ if(token&&seq===serial){card=updated;await show()}}
  catch(e){message(e)}finally{busy=false;lock()}
 }
 $('out').onclick=async()=>{try{await api('/api/v1/auth/logout',{})}catch(e){message(e)}finally{reset()}}

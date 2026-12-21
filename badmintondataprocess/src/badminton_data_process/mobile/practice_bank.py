@@ -151,7 +151,7 @@ def read_match(root, key, match):
     return rallies, windows
 
 
-def baseline(rows, match, player):
+def baseline(rows, match, player, names=NAMES):
     counts = Counter(w["code"] for w in rows if w["player"] == player)
     totals = {
         "keep": lambda c: c.startswith("AP"),
@@ -173,8 +173,8 @@ def baseline(rows, match, player):
                 "day": match.day,
                 "match_id": match.id,
                 "player_id": player,
-                "player": NAMES[player],
-                "scene": f"{match.event} · 对阵 {NAMES[LEI if player == AX else AX]}",
+                "player": names[player],
+                "scene": f"{match.event} · 对阵 {next(name for key,name in names.items() if key != player)}",
                 "total": attempts,
                 "success": sum(
                     n for c, n in counts.items() if eligible(c) and success[k](c)
@@ -195,7 +195,7 @@ def compatible(a, b):
         return False
 
     def intervals(w):
-        positions = [round(f * 1000 / 30) for f in w["frames"]]
+        positions = [round(f * 1000 / w.get("fps", 30)) for f in w["frames"]]
         return [y - x for x, y in itertools.pairwise(positions)]
 
     return all(
@@ -203,7 +203,7 @@ def compatible(a, b):
     )
 
 
-def render(video, path, start, stop):
+def render(video, path, start, stop, fps=30):
     import cv2
     import imageio_ffmpeg
 
@@ -215,14 +215,14 @@ def render(video, path, start, stop):
             "-nostdin",
             "-y",
             "-ss",
-            f"{start / 30:.8f}",
+            f"{start / fps:.8f}",
             "-i",
             str(video),
             "-frames:v",
             str(stop - start),
             "-an",
             "-vf",
-            "scale=960:540",
+            "scale=960:540:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=960:540:(ow-iw)/2:(oh-ih)/2",
             "-c:v",
             "libx264",
             "-threads",
@@ -238,10 +238,11 @@ def render(video, path, start, stop):
             str(path),
         ],
         check=True,
+        timeout=40,
     )
     cap = cv2.VideoCapture(str(path))
     try:
-        if cap.get(5) != 30 or sum(1 for _ in iter(cap.grab, False)) != stop - start:
+        if abs(cap.get(5)-fps) > .05 or sum(1 for _ in iter(cap.grab, False)) != stop - start:
             raise ValueError(f"Invalid clip length: {path}")
     finally:
         cap.release()

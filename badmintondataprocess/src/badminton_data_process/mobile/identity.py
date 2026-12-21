@@ -39,7 +39,11 @@ class IdentityMap(BaseModel):
     scoring_allowed: bool = False
     match_id: str | None = None
     source_id: str | None = None
-    fps: int | None = None
+    fps: float | None = None
+    method: str = "unavailable"
+    profile_version: int = 0
+    unresolved_rallies: list[str] = []
+    match_confirmed: bool = False
     players: dict[str, str] = {}
     rallies: list[RallyIdentity] = []
     changes: list[Change] = []
@@ -79,6 +83,8 @@ def identify(report, info, video):
         analysis_id=result.analysis_id,
         revision=result.revision,
         identity_confirmed=True,
+        match_confirmed=True,
+        method="catalog",
         match_id=clip["match_id"],
         source_id=clip["source_id"],
         fps=30,

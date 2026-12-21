@@ -59,8 +59,9 @@ def live(job, run):
     known = stages(run)
     if known:
         n = sum(s["status"] in ("success", "skipped") for s in known)
-        if n == len(known) and n < len(STAGES) and n * 100 / len(STAGES) > (job["progress"] or 0):
-            return STAGES[n], round(n * 100 / len(STAGES), 1)
+        boundary = round(n * 100 / len(STAGES), 1)
+        if n == len(known) and n < len(STAGES) and boundary >= (job["progress"] or 0):
+            return STAGES[n], boundary
     return job["stage"], job["progress"]
 
 
@@ -83,9 +84,10 @@ def execute(store, job):
     )
     last = 0.0
     starts = {}
+    high_water = 0.0
 
     def progress(stage, current, total):
-        nonlocal last
+        nonlocal last, high_water
         if stage not in STAGES or total <= 0 or (monotonic() - last < 0.6 and current < total):
             return
         last = monotonic()
@@ -100,6 +102,13 @@ def execute(store, job):
             ),
         )
         pct = round(100 * (STAGES.index(stage) + min(1, current / total)) / len(STAGES), 1)
+        # Replaying an interrupted parallel stage must not move the UI backwards.
+        if pct < high_water:
+            return
+        high_water = pct
+        if pct >= 99:
+            # Identity extraction and report validation still follow video rendering.
+            eta = None
         with store.connect(True) as db:
             db.execute(
                 "UPDATE jobs SET stage=?,progress=?,eta=?,updated=? WHERE id=? AND status='running'",

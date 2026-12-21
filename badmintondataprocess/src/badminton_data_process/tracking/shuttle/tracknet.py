@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import math
+from collections import deque
 from pathlib import Path
-from typing import Any
 
 try:
     import cv2
@@ -203,6 +203,19 @@ class TrackNetDetector:
             channels.append(np.moveaxis(resized, -1, 0).astype(np.float32))
         return np.concatenate(channels, axis=0) / 255.0
 
+    def _windows(self, frames, background):
+        """Reuse the exact float32 planes from overlapping windows on device."""
+        bg = torch.from_numpy(np.ascontiguousarray(background, dtype=np.float32) / 255.0).to(self.device)
+        window = deque(maxlen=self._seq_len)
+        for frame in frames:
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            plane = np.ascontiguousarray(rgb.transpose(2, 0, 1), dtype=np.float32) / 255.0
+            current = torch.from_numpy(plane).to(self.device)
+            if not window:
+                window.extend([current] * self._seq_len)
+            window.append(current)
+            yield torch.cat([bg, *window], dim=0).unsqueeze(0)
+
     def detect_sequence(self, frames: list, context: dict | None = None) -> list[dict]:
         """Return one detection dict per frame: {frame_id, x, y, confidence, visibility}."""
         self._ensure_model()
@@ -220,6 +233,8 @@ class TrackNetDetector:
             peaks = changing_peaks([cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) for f in small], peaks, fps)
             return associate(peaks, size, fps, self.vis_threshold, motion_peaks(small, fps))
 
+        if context.get("prepared"):
+            width, height = context["source_size"]
         median = context.get("median")
         if median is None:
             sample = frames[:: max(1, len(frames) // 400)][:400]
@@ -241,9 +256,13 @@ class TrackNetDetector:
         velocity = (0.0, 0.0)
         misses = 0
         with torch.no_grad():
+            windows = self._windows(frames, median_chw) if context.get("prepared") else None
             for start in range(len(frames)):
-                x = self._build_input(frames, median_chw, start)
-                tensor = torch.from_numpy(x).unsqueeze(0).to(self.device)
+                if windows is None:
+                    x = self._build_input(frames, median_chw, start)
+                    tensor = torch.from_numpy(x).unsqueeze(0).to(self.device)
+                else:
+                    tensor = next(windows)
                 heatmap = self._model(tensor).squeeze(0)[self._seq_len - 1].cpu().numpy()
                 candidates = [
                     (confidence, cx * scale_x, cy * scale_y)
@@ -333,8 +352,12 @@ class TrackNetDetector:
         if progress:
             progress(0, len(small))
         with torch.inference_mode():
+            windows = self._windows(small, background) if context.get("prepared") else None
             for end in range(len(small)):
-                tensor = torch.from_numpy(self._build_input(small, background, end)).unsqueeze(0)
+                if windows is None:
+                    tensor = torch.from_numpy(self._build_input(small, background, end)).unsqueeze(0)
+                else:
+                    tensor = next(windows)
                 maps = self._model(tensor.to(self.device))[0]
                 for head in range(length):
                     index = end - length + head + 1

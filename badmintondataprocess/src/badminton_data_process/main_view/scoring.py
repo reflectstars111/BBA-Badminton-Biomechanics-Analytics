@@ -71,13 +71,7 @@ class FrameScore:
 def green_mask(frame: Any) -> Any:
     require_opencv()
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    hue, saturation, value = cv2.split(hsv)
-    return (
-        (hue >= 35)
-        & (hue <= 95)
-        & (saturation >= 35)
-        & (value >= 30)
-    ).astype(np.uint8) * 255
+    return cv2.inRange(hsv, (35, 35, 30), (95, 255, 255))
 
 
 def edge_ratios(frame: Any) -> tuple[float, float]:
@@ -91,9 +85,10 @@ def edge_ratios(frame: Any) -> tuple[float, float]:
     )
 
 
-def detect_court_corners(frame: Any) -> tuple[Any | None, float, float, float]:
+def detect_court_corners(frame: Any, mask=None) -> tuple[Any | None, float, float, float]:
     require_opencv()
-    mask = green_mask(frame)
+    if mask is None:
+        mask = green_mask(frame)
     kernel = np.ones((7, 7), np.uint8)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=2)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel, iterations=1)
@@ -174,12 +169,12 @@ def build_court_mask(frame_shape: tuple[int, int, int], corners: Any | None) -> 
     return mask
 
 
-def player_layout_score(frame: Any, corners: Any | None) -> tuple[float, int, int, float]:
+def player_layout_score(frame: Any, corners: Any | None, green=None) -> tuple[float, int, int, float]:
     require_opencv()
     if corners is None:
         return 0.0, 0, 0, 0.0
     court = build_court_mask(frame.shape, corners)
-    non_green = cv2.bitwise_not(green_mask(frame))
+    non_green = cv2.bitwise_not(green_mask(frame) if green is None else green)
     mask = cv2.bitwise_and(non_green, court)
     kernel = np.ones((5, 5), np.uint8)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel, iterations=1)
@@ -254,6 +249,18 @@ def reject_reason(
     return "low_main_view_score"
 
 
+def measure_frame(frame):
+    """Collect the independent evidence before applying temporal stability in order."""
+    require_opencv()
+    line_ratio, middle_edge_ratio = edge_ratios(frame)
+    green = green_mask(frame)
+    corners, area_ratio, span_x, span_y = detect_court_corners(frame, green)
+    court = court_score(area_ratio, span_x, span_y, line_ratio, middle_edge_ratio)
+    geometry = geometry_score(corners, frame.shape)
+    layout, player_count, split, max_blob_ratio = player_layout_score(frame, corners, green)
+    return line_ratio, middle_edge_ratio, corners, area_ratio, span_x, span_y, court, geometry, layout, player_count, split, max_blob_ratio
+
+
 def score_frame(
     frame: Any,
     frame_index: int,
@@ -261,13 +268,10 @@ def score_frame(
     previous_corners: Any | None = None,
     threshold: float = 0.75,
     max_reject_score: float = 0.4,
+    measurements=None,
 ) -> tuple[FrameScore, Any | None]:
-    require_opencv()
-    line_ratio, middle_edge_ratio = edge_ratios(frame)
-    corners, area_ratio, span_x, span_y = detect_court_corners(frame)
-    court = court_score(area_ratio, span_x, span_y, line_ratio, middle_edge_ratio)
-    geometry = geometry_score(corners, frame.shape)
-    layout, player_count, split, max_blob_ratio = player_layout_score(frame, corners)
+    (line_ratio, middle_edge_ratio, corners, area_ratio, span_x, span_y, court,
+     geometry, layout, player_count, split, max_blob_ratio) = measurements or measure_frame(frame)
     stability = stability_score(corners, previous_corners, frame.shape)
     line = min(ramp(line_ratio, 0.07, 0.15), ramp(middle_edge_ratio, 0.10, 0.20))
     reject = clamp(max(ramp(max_blob_ratio, 0.10, 0.22), 1.0 - court) * 0.75 + max(0.0, 0.45 - geometry) * 0.35)

@@ -56,6 +56,21 @@ def frame_motion_scores(
     )
 
 
+class MotionSamples:
+    """Original activity measurements, retained only for the current pipeline invocation."""
+
+    def __init__(self, every: int):
+        self.every = every
+        self.rows = []
+        self.previous = None
+
+    def add(self, frame_index, frame):
+        gray = cv2.cvtColor(cv2.resize(frame, (320, 180)), cv2.COLOR_BGR2GRAY)
+        motion = (0.0, 0.0) if self.previous is None else frame_motion_scores(gray, self.previous)
+        self.rows.append((frame_index, *motion, frame_metrics(frame)))
+        self.previous = gray
+
+
 def analyze_video(
     input_path: Path,
     sample_every: int,
@@ -69,6 +84,7 @@ def analyze_video(
     max_left_right_green_diff: float,
     min_top_dark_ratio: float,
     min_middle_edge_ratio: float,
+    samples: MotionSamples | None = None,
 ) -> tuple[list[dict[str, float]], float, int, int]:
     capture = cv2.VideoCapture(str(input_path))
     if not capture.isOpened():
@@ -79,27 +95,21 @@ def analyze_video(
     width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
     height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
     analysis_rows: list[dict[str, float]] = []
-    previous_gray: np.ndarray | None = None
     frame_index = 0
-
-    while True:
-        ok, frame = capture.read()
-        if not ok:
-            break
-        if frame_index % sample_every != 0:
-            frame_index += 1
-            continue
-
-        gray = cv2.cvtColor(cv2.resize(frame, (320, 180)), cv2.COLOR_BGR2GRAY)
-        if previous_gray is None:
-            global_motion_score = 0.0
-            play_area_motion_score = 0.0
-        else:
-            global_motion_score, play_area_motion_score = frame_motion_scores(
-                gray,
-                previous_gray,
-            )
-        metrics = frame_metrics(frame)
+    cached = samples is not None and samples.every == sample_every and bool(samples.rows)
+    try:
+        if not cached:
+            samples = MotionSamples(sample_every)
+            while True:
+                ok, frame = capture.read()
+                if not ok:
+                    break
+                if frame_index % sample_every == 0:
+                    samples.add(frame_index, frame)
+                frame_index += 1
+    finally:
+        capture.release()
+    for frame_index, global_motion_score, play_area_motion_score, metrics in samples.rows:
         is_rally_view = (
             metrics["center_green_ratio"] >= min_center_green_ratio
             and metrics["bottom_green_ratio"] >= min_bottom_green_ratio
@@ -131,10 +141,6 @@ def analyze_video(
                 "is_candidate": float(is_candidate),
             }
         )
-        previous_gray = gray
-        frame_index += 1
-
-    capture.release()
     if width <= 0 or height <= 0:
         raise RuntimeError(f"Invalid video shape for: {input_path}")
     return analysis_rows, fps, frame_count, width * height

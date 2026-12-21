@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable
 
-from badminton_data_process.calibration.reference import COURT_LENGTH_M, COURT_WIDTH_M, NET_Y_M
+from badminton_data_process.calibration.reference import COURT_WIDTH_M, NET_Y_M
 from badminton_data_process.core.io import ensure_dir, read_csv_rows, write_csv_rows
 from badminton_data_process.tracking.player.anchors import PlayerAnchors, anchors_from_observation
 from badminton_data_process.tracking.player.pose import (
@@ -702,7 +702,7 @@ def detect_players(
 def process_video(
     video_path: Path,
     calibration_dir: Path,
-    debug_dir: Path,
+    debug_dir: Path | None,
     detector: str,
     yolo_model_name: str,
     yolo_confidence: float,
@@ -778,14 +778,17 @@ def process_video(
             detectShadows=False,
         )
 
-    debug_dir = ensure_dir(debug_dir)
-    debug_video_path = debug_dir / f'{video_path.stem}.mp4'
-    writer = cv2.VideoWriter(
-        str(debug_video_path),
-        cv2.VideoWriter_fourcc(*'mp4v'),
-        fps,
-        (width, height),
-    )
+    writer = None
+    debug_video_path = ""
+    if debug_dir is not None:
+        debug_dir = ensure_dir(debug_dir)
+        debug_video_path = debug_dir / f'{video_path.stem}.mp4'
+        writer = cv2.VideoWriter(
+            str(debug_video_path),
+            cv2.VideoWriter_fourcc(*'mp4v'),
+            fps,
+            (width, height),
+        )
 
     rows: list[dict[str, object]] = []
     track_states = init_track_states()
@@ -936,24 +939,28 @@ def process_video(
                     }
                 )
 
-            debug_frame = draw_debug_frame(
-                frame,
-                corners,
-                player_boxes,
-                detector,
-                player_poses=player_poses,
-                player_anchors=player_anchors,
-                pose_keypoint_threshold=pose_config.keypoint_threshold,
-            )
-            writer.write(debug_frame)
+            if writer is not None:
+                debug_frame = draw_debug_frame(
+                    frame,
+                    corners,
+                    player_boxes,
+                    detector,
+                    player_poses=player_poses,
+                    player_anchors=player_anchors,
+                    pose_keypoint_threshold=pose_config.keypoint_threshold,
+                )
+                writer.write(debug_frame)
             frame_id += 1
             if progress_callback is not None and (
                 frame_id == total_frames or frame_id % 10 == 0
             ):
                 progress_callback(frame_id, total_frames)
+        if writer is None and total_frames and frame_id != total_frames:
+            raise RuntimeError(f"Incomplete player input: {frame_id}/{total_frames}")
     except Exception as exc:  # pragma: no cover - runtime dependent
         capture.release()
-        writer.release()
+        if writer is not None:
+            writer.release()
         return rows, {
             'video_path': str(video_path),
             'video_stem': video_path.stem,
@@ -965,7 +972,8 @@ def process_video(
         }
 
     capture.release()
-    writer.release()
+    if writer is not None:
+        writer.release()
     return rows, {
         'video_path': str(video_path),
         'video_stem': video_path.stem,
@@ -983,7 +991,7 @@ def track_players(
     calibration_dir: Path,
     output_csv: Path,
     summary_csv: Path,
-    debug_dir: Path,
+    debug_dir: Path | None,
     detector: str,
     yolo_model_name: str,
     yolo_confidence: float,
@@ -1007,42 +1015,31 @@ def track_players(
         capture = cv2.VideoCapture(str(video_path))
         frame_counts.append(int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0))
         capture.release()
-    total_frames = sum(frame_counts)
-    completed_frames = 0
-    if progress_callback is not None:
-        progress_callback(0, total_frames)
-    all_rows: list[dict[str, object]] = []
-    summaries: list[dict[str, object]] = []
-    for video_path, video_frames in zip(videos, frame_counts):
-        def report_video_progress(current: int, _total: int) -> None:
-            if progress_callback is not None:
-                progress_callback(completed_frames + current, total_frames)
+    from badminton_data_process.tracking.parallel import track_rallies
 
-        rows, summary = process_video(
-            video_path=video_path,
-            calibration_dir=calibration_dir,
-            debug_dir=debug_dir,
-            detector=detector,
-            yolo_model_name=yolo_model_name,
-            yolo_confidence=yolo_confidence,
-            yolo_image_size=yolo_image_size,
-            near_max_track_distance=near_max_track_distance,
-            far_max_track_distance=far_max_track_distance,
-            near_max_missing_frames=near_max_missing_frames,
-            far_max_missing_frames=far_max_missing_frames,
-            role_half_tolerance=role_half_tolerance,
-            court_mask_margin_ratio=court_mask_margin_ratio,
-            player_roles=player_roles,
-            pose_config=pose_config,
-            progress_callback=report_video_progress,
-            low_angle=low_angle,
-        )
-        all_rows.extend(rows)
-        summaries.append(summary)
-        print(f"{video_path.name}: {summary['status']} ({summary['track_rows']} rows)")
-        completed_frames += video_frames
-        if progress_callback is not None:
-            progress_callback(completed_frames, total_frames)
+    options = dict(
+        calibration_dir=calibration_dir,
+        debug_dir=debug_dir,
+        detector=detector,
+        yolo_model_name=yolo_model_name,
+        yolo_confidence=yolo_confidence,
+        yolo_image_size=yolo_image_size,
+        near_max_track_distance=near_max_track_distance,
+        far_max_track_distance=far_max_track_distance,
+        near_max_missing_frames=near_max_missing_frames,
+        far_max_missing_frames=far_max_missing_frames,
+        role_half_tolerance=role_half_tolerance,
+        court_mask_margin_ratio=court_mask_margin_ratio,
+        player_roles=player_roles,
+        pose_config=pose_config,
+        low_angle=low_angle,
+    )
+    results = track_rallies(
+        process_video, videos, frame_counts, options, progress_callback,
+        parallel=detector == "rtmpose" and pose_config is not None and pose_config.rtmpose_device == "cuda",
+    )
+    all_rows = [row for rows, _ in results for row in rows]
+    summaries = [summary for _, summary in results]
 
     write_csv_rows(output_csv, TRACK_FIELDNAMES, all_rows)
     write_csv_rows(summary_csv, SUMMARY_FIELDNAMES, summaries)

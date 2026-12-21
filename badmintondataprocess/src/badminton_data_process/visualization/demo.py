@@ -521,15 +521,11 @@ def _draw_topdown(
     left = max(8, frame_width - court_width - 20)
     top = 38
     rect = (left, top, court_width, court_height)
-    overlay = frame.copy()
-    cv2.rectangle(
-        overlay,
-        (left - 8, top - 26),
-        (left + court_width + 8, top + court_height + 8),
-        (18, 45, 24),
-        -1,
-    )
-    cv2.addWeighted(overlay, 0.78, frame, 0.22, 0, frame)
+    panel = frame[max(0, top - 26):top + court_height + 9, max(0, left - 8):left + court_width + 9]
+    if panel.size:
+        overlay = np.empty_like(panel)
+        overlay[:] = (18, 45, 24)
+        cv2.addWeighted(overlay, 0.78, panel, 0.22, 0, panel)
     cv2.rectangle(frame, (left, top), (left + court_width, top + court_height), (235, 235, 235), max(2, int(round(2 * ui))))
     for name, (start, end) in _court_marking_segments(rect).items():
         if name == "net":
@@ -735,6 +731,9 @@ def render_demo(
     show_stats: bool = True,
     codec: str = "mp4v",
     shot_speeds_csv: Path | None = None,
+    writer_factory=None,
+    rally_range=None,
+    progress=None,
 ) -> dict[str, object]:
     require_opencv()
     if max_rallies is not None and max_rallies <= 0:
@@ -776,20 +775,24 @@ def render_demo(
         raise RuntimeError(f"Invalid video dimensions: {selected[0][1]}")
 
     ensure_parent(output_video)
-    writer = cv2.VideoWriter(
-        str(output_video),
-        cv2.VideoWriter_fourcc(*codec),
-        output_fps,
-        (output_width, output_height),
-    )
-    if not writer.isOpened():
-        raise RuntimeError(f"Cannot create demo video: {output_video}")
+    if writer_factory:
+        writer = writer_factory(output_video, output_fps, (output_width, output_height))
+    else:
+        writer = cv2.VideoWriter(
+            str(output_video),
+            cv2.VideoWriter_fourcc(*codec),
+            output_fps,
+            (output_width, output_height),
+        )
+        if not writer.isOpened():
+            raise RuntimeError(f"Cannot create demo video: {output_video}")
 
     rendered_frames = 0
     rendered_rallies = 0
     segments = []
     try:
-        for rally_index, (rally, video_path) in enumerate(selected, start=1):
+        start, stop = rally_range or (0, len(selected))
+        for rally_index, (rally, video_path) in enumerate(selected[start:stop], start=start + 1):
             video_stem = video_path.stem
             rally_id = rally.get("rally_id", "")
             player_frames = index_rows_by_frame(_rally_rows(players, video_stem, rally_id), "player_id")
@@ -986,6 +989,10 @@ def render_demo(
                 frame_id += 1
                 rendered_frames += 1
             capture.release()
+            if writer_factory and frame_id != total_frames:
+                raise RuntimeError(f"Incomplete rally {rally_id}")
+            if progress:
+                progress(rally_index, len(selected))
             if frame_id:
                 rendered_rallies += 1
                 segments.append(dict(rally_id=rally_id, frames=frame_id))

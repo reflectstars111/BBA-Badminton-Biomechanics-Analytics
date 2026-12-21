@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import json
 import gc
+import json
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -286,6 +286,7 @@ class RtmposeImplementation:
     detector_input_size: tuple[int, int] = (416, 416)
     pose_input_size: tuple[int, int] = (192, 256)
     _model: Any = None
+    _split: Any = None
 
     @property
     def model_name(self) -> str:
@@ -345,10 +346,16 @@ class RtmposeImplementation:
                 backend=self.backend,
                 device=selected_device,
             )
+        if self.backend == "onnxruntime" and selected_device == "cuda" and self.mode == "balanced":
+            from .detector_split import load_split
+            self._split = load_split(self._model)
         return self._model
 
-    def infer(self, frame: Any) -> tuple[Any, Any]:
-        keypoints, scores = self._load()(frame)
+    def infer(self, frame: Any, court_mask=None) -> tuple[Any, Any]:
+        body = self._load()
+        if self._split is not None and court_mask is not None:
+            return self._split(frame, court_mask)
+        keypoints, scores = body(frame)
         return keypoints, scores
 
 
@@ -482,7 +489,7 @@ def detect_rtmpose_candidates(
         detector_input_size,
         pose_input_size,
     )
-    keypoints, scores = implementation.infer(frame)
+    keypoints, scores = implementation.infer(frame, court_mask)
     return rtmpose_outputs_to_candidates(
         frame,
         court_mask,

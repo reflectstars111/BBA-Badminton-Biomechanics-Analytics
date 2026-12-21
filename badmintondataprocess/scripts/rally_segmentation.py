@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
+from concurrent.futures import ThreadPoolExecutor
 import math
 from pathlib import Path
 
@@ -410,10 +412,24 @@ def write_rally_clips(
     fps: float,
     match_id: str,
     notes: str = 'auto-generated candidate segment',
+    *,
+    offset: int | None = None,
 ) -> list[dict[str, object]]:
     require_opencv()
     if not segments:
         return []
+
+    if offset is None and len(segments) > 1 and os.getenv("BBA_ANALYSIS_FAST") == "1":
+        # Each decoder owns a disjoint contiguous range of rally IDs. Keep the
+        # original seek, mp4v encoder and source frame interval for every clip.
+        size = max(1, len(segments) // 12)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            jobs = [
+                pool.submit(write_rally_clips, input_path, output_dir, segments[i:i + size],
+                            fps, match_id, notes, offset=i)
+                for i in range(0, len(segments), size)
+            ]
+            return [row for job in jobs for row in job.result()]
 
     capture = cv2.VideoCapture(str(input_path))
     if not capture.isOpened():
@@ -424,7 +440,7 @@ def write_rally_clips(
     fourcc = cv2.VideoWriter_fourcc(*'mp4v')
 
     rally_rows: list[dict[str, object]] = []
-    for rally_index, (start_frame, end_frame) in enumerate(segments, start=1):
+    for rally_index, (start_frame, end_frame) in enumerate(segments, start=1 + (offset or 0)):
         rally_id = f'{rally_index:03d}'
         output_path = output_dir / f'{match_id}_rally_{rally_id}.mp4'
         writer = cv2.VideoWriter(str(output_path), fourcc, fps, (width, height))

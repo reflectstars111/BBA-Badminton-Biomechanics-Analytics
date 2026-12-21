@@ -14,8 +14,8 @@ from badminton_data_process.core.schemas import (
 )
 from badminton_data_process.rally.activity import (
     analyze_video,
-    frame_metrics,
-    frame_motion_scores,
+    frame_metrics as frame_metrics,
+    frame_motion_scores as frame_motion_scores,
 )
 from badminton_data_process.legacy import load_legacy_module, run_legacy_main
 
@@ -222,6 +222,7 @@ def segment_rallies_with_timeline(
     scoreboard_score_roi: tuple[float, float, float, float] | None = None,
     scoreboard_context_roi: tuple[float, float, float, float] | None = None,
     scoreboard_max_lag_seconds: float = 8.0,
+    motion_samples=None,
 ) -> int:
     module = _module()
     intervals = _timeline_intervals(timeline_path)
@@ -241,6 +242,7 @@ def segment_rallies_with_timeline(
         max_left_right_green_diff,
         min_top_dark_ratio,
         min_middle_edge_ratio,
+        **({"samples": motion_samples} if motion_samples is not None else {}),
     )
 
     decisions: list[dict[str, object]] = []

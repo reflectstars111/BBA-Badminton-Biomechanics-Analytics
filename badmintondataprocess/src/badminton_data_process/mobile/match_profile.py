@@ -3,7 +3,9 @@
 import csv
 import json
 import logging
+import os
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from math import dist
 
 import cv2
@@ -60,9 +62,16 @@ def sample(video, samples):
     cap = cv2.VideoCapture(str(video))
     colors = defaultdict(list)
     try:
+        next_frame = None
+        sequential = os.getenv("BBA_ANALYSIS_FAST") == "1"
         for frame, boxes in sorted(samples.items()):
-            cap.set(cv2.CAP_PROP_POS_FRAMES, frame)
+            if sequential and next_frame is not None and 0 <= frame - next_frame <= 48:
+                if not all(cap.grab() for _ in range(frame - next_frame)):
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, frame)
+            else:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, frame)
             ok, img = cap.read()
+            next_frame = frame + 1 if ok else None
             if not ok:
                 continue
             for side, (x, y, u, v) in boxes.items():
@@ -163,13 +172,19 @@ def extract(run, video, report, info):
             box = torso(row)
             if box:
                 bins[rid][key] = (conf, frame, box)
-    for rid, items in bins.items():
+    def sample_pair(entry):
+        rid, items = entry
         positions = defaultdict(dict)
         for (_, side), (_, frame, box) in items.items():
             positions[frame + rallies[rid]["source_start_frame"]][side] = box
-        colors = sample(video, positions)
-        if colors:
-            result["pairs"][rid] = colors
+        return rid, sample(video, positions)
+
+    if os.getenv("BBA_ANALYSIS_FAST") == "1" and len(bins) > 1:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            pairs = list(pool.map(sample_pair, bins.items()))
+    else:
+        pairs = map(sample_pair, bins.items())
+    result["pairs"] = {rid: colors for rid, colors in pairs if colors}
     return result
 
 

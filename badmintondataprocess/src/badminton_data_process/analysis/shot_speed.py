@@ -551,7 +551,6 @@ def analyze_shot_speeds(
     """Use raw observations; keep every candidate's explicit refusal reason."""
     tracks: dict[str, list] = defaultdict(list)
     events: dict[str, list] = defaultdict(list)
-    players: dict[tuple[str, str, int], dict] = {}
     player_rows: dict[str, list[dict]] = defaultdict(list)
     player_frames: dict[str, dict[int, dict[str, dict]]] = defaultdict(lambda: defaultdict(dict))
     for row in read_csv_rows(tracks_csv):
@@ -560,7 +559,6 @@ def analyze_shot_speeds(
         if row.get("event_eligibility") == "eligible" and "shuttle_turn" in row.get("evidence_source", ""):
             events[row["video_stem"]].append(row)
     for row in read_csv_rows(players_csv):
-        players[(row["video_stem"], row["player_id"], int(row["frame_id"]))] = row
         player_rows[row["video_stem"]].append(row)
         player_frames[row["video_stem"]][int(row["frame_id"])][row["player_id"]] = row
 
@@ -584,10 +582,33 @@ def analyze_shot_speeds(
         for stem in hitnet:
             hitnet[stem].sort(key=lambda item: item["frame"])
 
+    from .rally_pool import ordered_map
+
+    jobs = []
+    for rally in read_csv_rows(rallies_csv):
+        stem = Path(rally["output_path"]).stem
+        jobs.append((rally, calibration_dir, net_top_points, contact_height_m, tracks[stem],
+                     player_rows[stem], player_frames[stem], events[stem], hitnet[stem]))
+    results = [row for group in ordered_map(_speed_rally, jobs) for row in group]
+    payload = {"qualification": "experimental", "method": "metric_camera_quadratic_drag_v1",
+               "validation": "No radar or synchronized high-speed ground truth; not a certified speed measurement.",
+               "assumptions": ["square_pixels", "principal_point_at_image_center", "zero_lens_distortion",
+                               "fixed_camera_per_rally", "constant_quadratic_drag_per_flight", "candidate_contact_times"],
+               "estimated_shots": sum(row["status"] == "estimated" for row in results),
+               "rejected_shots": sum(row["status"] != "estimated" for row in results), "shots": results}
+    write_csv_rows(output_csv, SPEED_FIELDS, results)
+    write_json(output_json, payload)
+    return payload
+
+
+def _speed_rally(job):
+    (rally, calibration_dir, net_top_points, contact_height_m, tracks,
+     player_rows, player_frames, events, hitnet) = job
+
     def assign_player(stem: str, frame: int, shuttle_rows: list[dict]) -> str:
         point = next((np.array([float(r["x"]), float(r["y"])]) for r in shuttle_rows
                       if int(r.get("frame_id", -1)) == frame and r.get("x") not in (None, "") and r.get("y") not in (None, "")), None)
-        candidates = [r for r in player_rows[stem] if abs(int(r["frame_id"]) - frame) <= 8 and r.get("player_id") in {"near", "far"}]
+        candidates = [r for r in player_rows if abs(int(r["frame_id"]) - frame) <= 8 and r.get("player_id") in {"near", "far"}]
         if point is None or not candidates:
             return "unassigned"
         best = min(candidates, key=lambda r: (float(r.get("ground_image_x") or r.get("image_x") or 0) - point[0]) ** 2 +
@@ -691,254 +712,245 @@ def analyze_shot_speeds(
         return best_frame
 
     results = []
-    for rally in read_csv_rows(rallies_csv):
-        video = Path(rally["output_path"])
-        stem = video.stem
-        capture = cv2.VideoCapture(str(video))
-        width, height, fps = int(capture.get(3)), int(capture.get(4)), float(capture.get(5))
-        capture.release()
-        calibration = read_json(calibration_dir / f"{stem}.json")
-        camera = None
-        camera_reason = ""
-        try:
-            if calibration.get("validated") is not True:
-                raise ValueError("court_calibration_not_validated")
-            net = np.asarray(net_top_points).reshape(2, 2) * [width, height] if net_top_points else None
-            camera = calibrate_metric_camera(np.asarray(calibration["image_points_tl_tr_br_bl"]), width, height, net)
-        except (ValueError, cv2.error) as exc:
-            camera_reason = str(exc)
-        if hitnet.get(stem):
-            shot_events = [
-                {
-                    "candidate_frame": str(item["frame"]),
-                    "event_id": f"hitnet_{item['frame']}",
-                    "player_id": item["player_id"],
-                    "_hitnet": item,
-                }
-                for item in hitnet[stem]
-            ]
-        else:
-            shot_events = list(events[stem])
-            existing = [int(row["candidate_frame"]) for row in shot_events]
-            for frame, trajectory_evidence in trajectory_candidates(tracks[stem], fps):
-                if not any(abs(frame - item) <= max(4, int(fps * 0.12)) for item in existing):
-                    shot_events.append({
-                        "candidate_frame": str(frame),
-                        "event_id": f"tracknet_{frame}",
-                        "player_id": assign_player(stem, frame, tracks[stem]),
-                        "_trajectory_evidence": trajectory_evidence,
-                    })
-        shot_events = sorted(shot_events, key=lambda row: int(row["candidate_frame"]))
-
-        # Every proposal, pose-derived or trajectory-derived, must survive the
-        # same two physical tests: a speed discontinuity in the shuttle track
-        # and a racket within reach at that instant.
-        points = _observed_points(tracks[stem])
-        reach = max(150.0, CONTACT_REACH_RATIO * width)
-        validated: list[dict[str, Any]] = []
-        refusals: list[tuple[dict, int, str]] = []
-        for event in shot_events:
-            candidate = int(event["candidate_frame"])
-            model_hit = event.get("_hitnet")
-            if model_hit is not None:
-                # The model already decided this is a contact and who hit it;
-                # the only thing left to verify is that the shuttle was seen
-                # nearby, otherwise there is nothing to measure a speed on.
-                contact = candidate
-                shuttle_point = points.get(contact)
-                if shuttle_point is None:
-                    for delta in (1, -1, 2, -2, 3, -3, 4, -4):
-                        if contact + delta in points:
-                            contact += delta
-                            shuttle_point = points[contact]
-                            break
-                if shuttle_point is None:
-                    refusals.append((event, contact, "contact_not_observed"))
-                    continue
-                validated.append({
-                    "event": event,
-                    "contact": contact,
-                    "score": 1.0 + float(model_hit.get("confidence") or 0.0),
-                    "player_id": model_hit.get("player_id") or None,
+    video = Path(rally["output_path"])
+    stem = video.stem
+    capture = cv2.VideoCapture(str(video))
+    width, height, fps = int(capture.get(3)), int(capture.get(4)), float(capture.get(5))
+    capture.release()
+    calibration = read_json(calibration_dir / f"{stem}.json")
+    camera = None
+    camera_reason = ""
+    try:
+        if calibration.get("validated") is not True:
+            raise ValueError("court_calibration_not_validated")
+        net = np.asarray(net_top_points).reshape(2, 2) * [width, height] if net_top_points else None
+        camera = calibrate_metric_camera(np.asarray(calibration["image_points_tl_tr_br_bl"]), width, height, net)
+    except (ValueError, cv2.error) as exc:
+        camera_reason = str(exc)
+    if hitnet:
+        shot_events = [
+            {
+                "candidate_frame": str(item["frame"]),
+                "event_id": f"hitnet_{item['frame']}",
+                "player_id": item["player_id"],
+                "_hitnet": item,
+            }
+            for item in hitnet
+        ]
+    else:
+        shot_events = list(events)
+        existing = [int(row["candidate_frame"]) for row in shot_events]
+        for frame, trajectory_evidence in trajectory_candidates(tracks, fps):
+            if not any(abs(frame - item) <= max(4, int(fps * 0.12)) for item in existing):
+                shot_events.append({
+                    "candidate_frame": str(frame),
+                    "event_id": f"tracknet_{frame}",
+                    "player_id": assign_player(stem, frame, tracks),
+                    "_trajectory_evidence": trajectory_evidence,
                 })
-                continue
-            contact = refine_contact_frame(tracks[stem], candidate, fps)
-            mutation = None
-            for offset in range(0, CONTACT_ALIGN_FRAMES + 1):
-                for delta in ({0} if offset == 0 else {offset, -offset}):
-                    frame = contact + delta
-                    if frame not in points:
-                        continue
-                    mutation = _mutation_at(points, frame, fps)
-                    if mutation is not None:
-                        contact = frame
-                        break
-                if mutation is not None:
-                    break
+    shot_events = sorted(shot_events, key=lambda row: int(row["candidate_frame"]))
 
-            # Three independent ways to establish a contact: a measured
-            # discontinuity at an observed frame, a discontinuity measured
-            # across the occlusion gap that hides the shuttle at the racket, or
-            # strong pose evidence from the stroke-candidate stage.
-            trajectory_evidence = event.get("_trajectory_evidence")
-            wide_reach = max(150.0, CONTACT_REACH_RATIO * 1.25 * width)
-            if mutation is not None:
-                evidence_score = mutation["score"]
-                reach_limit = reach
-            elif trajectory_evidence is not None:
-                evidence_score = float(trajectory_evidence.get("score", 0.0))
-                reach_limit = wide_reach
-            else:
-                evidence_score = _biomechanics_contact_evidence(event)
-                reach_limit = wide_reach
-            if evidence_score is None:
-                refusals.append((event, contact, "no_speed_discontinuity_at_contact"))
-                continue
-
+    # Every proposal, pose-derived or trajectory-derived, must survive the
+    # same two physical tests: a speed discontinuity in the shuttle track
+    # and a racket within reach at that instant.
+    points = _observed_points(tracks)
+    reach = max(150.0, CONTACT_REACH_RATIO * width)
+    validated: list[dict[str, Any]] = []
+    refusals: list[tuple[dict, int, str]] = []
+    for event in shot_events:
+        candidate = int(event["candidate_frame"])
+        model_hit = event.get("_hitnet")
+        if model_hit is not None:
+            # The model already decided this is a contact and who hit it;
+            # the only thing left to verify is that the shuttle was seen
+            # nearby, otherwise there is nothing to measure a speed on.
+            contact = candidate
             shuttle_point = points.get(contact)
             if shuttle_point is None:
                 for delta in (1, -1, 2, -2, 3, -3, 4, -4):
                     if contact + delta in points:
-                        contact = contact + delta
+                        contact += delta
                         shuttle_point = points[contact]
                         break
             if shuttle_point is None:
                 refusals.append((event, contact, "contact_not_observed"))
                 continue
-
-            outgoing = _outgoing_unit(points, contact)
-            hitter = _choose_hitter(player_frames[stem], contact, shuttle_point, outgoing)
-            wrist_distance, wrist_player = _nearest_racket(
-                player_frames[stem], contact, shuttle_point, player_id=hitter
-            )
-            if not np.isfinite(wrist_distance):
-                wrist_distance, wrist_player = _nearest_body(
-                    player_frames[stem], contact, shuttle_point, player_id=hitter
-                )
-            if not np.isfinite(wrist_distance) and hitter is not None:
-                # The inferred hitter has no pose at this frame; keep the hit
-                # rather than dropping it, but never let the other side win
-                # unless nothing else is available.
-                wrist_distance, wrist_player = _nearest_racket(
-                    player_frames[stem], contact, shuttle_point
-                )
-                if not np.isfinite(wrist_distance):
-                    wrist_distance, wrist_player = _nearest_body(
-                        player_frames[stem], contact, shuttle_point
-                    )
-            if not np.isfinite(wrist_distance) or wrist_distance > reach_limit:
-                refusals.append((event, contact, "no_player_within_racket_reach"))
-                continue
             validated.append({
                 "event": event,
                 "contact": contact,
-                "score": evidence_score,
-                "player_id": hitter or wrist_player or event.get("player_id"),
+                "score": 1.0 + float(model_hit.get("confidence") or 0.0),
+                "player_id": model_hit.get("player_id") or None,
             })
-
-        validated.sort(key=lambda item: item["contact"])
-        accepted: list[dict[str, Any]] = []
-        for item in validated:
-            if accepted and item["contact"] - accepted[-1]["contact"] < CONTACT_REFRACTORY_SECONDS * fps:
-                if item["score"] > accepted[-1]["score"]:
-                    accepted[-1] = item
-                continue
-            # A rally alternates sides: one player cannot hit twice in a row.
-            # When two contacts within a second claim the same player, the
-            # weaker one is a duplicate or a misattribution.
-            previous = accepted[-1] if accepted else None
-            if (
-                previous is not None
-                and item["player_id"] == previous["player_id"]
-                and item["contact"] - previous["contact"] < 1.0 * fps
-            ):
-                if item["score"] > previous["score"]:
-                    accepted[-1] = item
-                continue
-            accepted.append(item)
-
-        for event, contact, reason in refusals:
-            row = dict.fromkeys(SPEED_FIELDS)
-            row.update(
-                video_stem=stem,
-                rally_id=rally.get("rally_id", ""),
-                event_id=event["event_id"],
-                player_id=event.get("player_id") or "unknown",
-                contact_frame=contact,
-                contact_timestamp=round(contact / fps, 4) if fps > 0 else None,
-                status="not_eligible",
-                qualification="experimental",
-                reason=reason,
-            )
-            results.append(row)
-
-        for index, accepted_item in enumerate(accepted):
-            event = accepted_item["event"]
-            contact = accepted_item["contact"]
-            player_id = accepted_item.get("player_id")
-            if player_id not in {"near", "far"}:
-                player_id = assign_player(stem, contact, tracks[stem])
-            result = dict.fromkeys(SPEED_FIELDS)
-            result.update(video_stem=stem, rally_id=rally.get("rally_id", ""), event_id=event["event_id"],
-                          player_id=player_id, contact_frame=contact,
-                          contact_timestamp=round(contact / fps, 4) if fps > 0 else None,
-                          status="not_eligible", qualification="experimental", reason=camera_reason)
-            if camera is None:
-                results.append(result)
-                continue
-            next_contact = accepted[index + 1]["contact"] if index + 1 < len(accepted) else contact + int(fps * 1.0)
-            # End before the next candidate and before a long missing interval.
-            window = []
-            for row in sorted(tracks[stem], key=lambda item: int(item["frame_id"])):
-                frame = int(row["frame_id"])
-                if not contact <= frame < min(next_contact, contact + int(fps * 1.0)):
+            continue
+        contact = refine_contact_frame(tracks, candidate, fps)
+        mutation = None
+        for offset in range(0, CONTACT_ALIGN_FRAMES + 1):
+            for delta in ({0} if offset == 0 else {offset, -offset}):
+                frame = contact + delta
+                if frame not in points:
                     continue
-                if row.get("visibility") != "1" or row.get("is_interpolated", "0") != "0":
-                    continue
-                if not row.get("x") or not row.get("y") or float(row.get("confidence") or 0) < .3:
-                    continue
-                if window and frame - int(window[-1]["frame_id"]) > max(4, int(0.25 * fps)):
+                mutation = _mutation_at(points, frame, fps)
+                if mutation is not None:
+                    contact = frame
                     break
-                window.append(row)
-            shooter = players.get((stem, player_id, contact), {})
-            shooter_xy = None
-            if shooter.get("ground_anchor_valid") == "1" and shooter.get("is_interpolated") == "0":
-                try:
-                    shooter_xy = np.array([float(shooter["court_x"]), 13.4 - float(shooter["court_y"])])
-                except (KeyError, ValueError):
-                    pass
-            fit = fit_outgoing_speed(camera, np.array([int(row["frame_id"]) for row in window]),
-                np.array([[float(row["x"]), float(row["y"])] for row in window]), contact, fps, shooter_xy)
-            # When the monocular 3-D drag fit is underconstrained, fall back to
-            # the calibrated camera geometry instead of a fixed pixel scale.
-            # The old 100 px/m constant under-reported every speed by 2-3x on
-            # broadcast footage, which made realistic 200-400 km/h smashes read
-            # as 60-150 km/h.
-            if fit.get("status") != "estimated" and len(window) >= 3:
-                metric = metric_plane_speed(camera, window, contact, fps, height=contact_height_m)
-                if metric is not None:
-                    speed_kmh, samples = metric
-                    if speed_kmh <= MAX_PLAUSIBLE_SHOT_KMH:
-                        fit.update(
-                            status="estimated",
-                            reason="metric_height_plane_fallback",
-                            speed_kmh=round(speed_kmh, 1),
-                            sensitivity_low_kmh=None,
-                            sensitivity_high_kmh=None,
-                            available_frame=int(window[-1]["frame_id"]),
-                            observed_frames=len(window),
-                            method="metric_height_plane_v1",
-                        )
-                    else:
-                        fit["reason"] = "metric_speed_outlier"
-            result.update(fit)
+            if mutation is not None:
+                break
+
+        # Three independent ways to establish a contact: a measured
+        # discontinuity at an observed frame, a discontinuity measured
+        # across the occlusion gap that hides the shuttle at the racket, or
+        # strong pose evidence from the stroke-candidate stage.
+        trajectory_evidence = event.get("_trajectory_evidence")
+        wide_reach = max(150.0, CONTACT_REACH_RATIO * 1.25 * width)
+        if mutation is not None:
+            evidence_score = mutation["score"]
+            reach_limit = reach
+        elif trajectory_evidence is not None:
+            evidence_score = float(trajectory_evidence.get("score", 0.0))
+            reach_limit = wide_reach
+        else:
+            evidence_score = _biomechanics_contact_evidence(event)
+            reach_limit = wide_reach
+        if evidence_score is None:
+            refusals.append((event, contact, "no_speed_discontinuity_at_contact"))
+            continue
+
+        shuttle_point = points.get(contact)
+        if shuttle_point is None:
+            for delta in (1, -1, 2, -2, 3, -3, 4, -4):
+                if contact + delta in points:
+                    contact = contact + delta
+                    shuttle_point = points[contact]
+                    break
+        if shuttle_point is None:
+            refusals.append((event, contact, "contact_not_observed"))
+            continue
+
+        outgoing = _outgoing_unit(points, contact)
+        hitter = _choose_hitter(player_frames, contact, shuttle_point, outgoing)
+        wrist_distance, wrist_player = _nearest_racket(
+            player_frames, contact, shuttle_point, player_id=hitter
+        )
+        if not np.isfinite(wrist_distance):
+            wrist_distance, wrist_player = _nearest_body(
+                player_frames, contact, shuttle_point, player_id=hitter
+            )
+        if not np.isfinite(wrist_distance) and hitter is not None:
+            # The inferred hitter has no pose at this frame; keep the hit
+            # rather than dropping it, but never let the other side win
+            # unless nothing else is available.
+            wrist_distance, wrist_player = _nearest_racket(
+                player_frames, contact, shuttle_point
+            )
+            if not np.isfinite(wrist_distance):
+                wrist_distance, wrist_player = _nearest_body(
+                    player_frames, contact, shuttle_point
+                )
+        if not np.isfinite(wrist_distance) or wrist_distance > reach_limit:
+            refusals.append((event, contact, "no_player_within_racket_reach"))
+            continue
+        validated.append({
+            "event": event,
+            "contact": contact,
+            "score": evidence_score,
+            "player_id": hitter or wrist_player or event.get("player_id"),
+        })
+
+    validated.sort(key=lambda item: item["contact"])
+    accepted: list[dict[str, Any]] = []
+    for item in validated:
+        if accepted and item["contact"] - accepted[-1]["contact"] < CONTACT_REFRACTORY_SECONDS * fps:
+            if item["score"] > accepted[-1]["score"]:
+                accepted[-1] = item
+            continue
+        # A rally alternates sides: one player cannot hit twice in a row.
+        # When two contacts within a second claim the same player, the
+        # weaker one is a duplicate or a misattribution.
+        previous = accepted[-1] if accepted else None
+        if (
+            previous is not None
+            and item["player_id"] == previous["player_id"]
+            and item["contact"] - previous["contact"] < 1.0 * fps
+        ):
+            if item["score"] > previous["score"]:
+                accepted[-1] = item
+            continue
+        accepted.append(item)
+
+    for event, contact, reason in refusals:
+        row = dict.fromkeys(SPEED_FIELDS)
+        row.update(
+            video_stem=stem,
+            rally_id=rally.get("rally_id", ""),
+            event_id=event["event_id"],
+            player_id=event.get("player_id") or "unknown",
+            contact_frame=contact,
+            contact_timestamp=round(contact / fps, 4) if fps > 0 else None,
+            status="not_eligible",
+            qualification="experimental",
+            reason=reason,
+        )
+        results.append(row)
+
+    for index, accepted_item in enumerate(accepted):
+        event = accepted_item["event"]
+        contact = accepted_item["contact"]
+        player_id = accepted_item.get("player_id")
+        if player_id not in {"near", "far"}:
+            player_id = assign_player(stem, contact, tracks)
+        result = dict.fromkeys(SPEED_FIELDS)
+        result.update(video_stem=stem, rally_id=rally.get("rally_id", ""), event_id=event["event_id"],
+                      player_id=player_id, contact_frame=contact,
+                      contact_timestamp=round(contact / fps, 4) if fps > 0 else None,
+                      status="not_eligible", qualification="experimental", reason=camera_reason)
+        if camera is None:
             results.append(result)
-    payload = {"qualification": "experimental", "method": "metric_camera_quadratic_drag_v1",
-               "validation": "No radar or synchronized high-speed ground truth; not a certified speed measurement.",
-               "assumptions": ["square_pixels", "principal_point_at_image_center", "zero_lens_distortion",
-                               "fixed_camera_per_rally", "constant_quadratic_drag_per_flight", "candidate_contact_times"],
-               "estimated_shots": sum(row["status"] == "estimated" for row in results),
-               "rejected_shots": sum(row["status"] != "estimated" for row in results), "shots": results}
-    write_csv_rows(output_csv, SPEED_FIELDS, results)
-    write_json(output_json, payload)
-    return payload
+            continue
+        next_contact = accepted[index + 1]["contact"] if index + 1 < len(accepted) else contact + int(fps * 1.0)
+        # End before the next candidate and before a long missing interval.
+        window = []
+        for row in sorted(tracks, key=lambda item: int(item["frame_id"])):
+            frame = int(row["frame_id"])
+            if not contact <= frame < min(next_contact, contact + int(fps * 1.0)):
+                continue
+            if row.get("visibility") != "1" or row.get("is_interpolated", "0") != "0":
+                continue
+            if not row.get("x") or not row.get("y") or float(row.get("confidence") or 0) < .3:
+                continue
+            if window and frame - int(window[-1]["frame_id"]) > max(4, int(0.25 * fps)):
+                break
+            window.append(row)
+        shooter = player_frames.get(contact, {}).get(player_id, {})
+        shooter_xy = None
+        if shooter.get("ground_anchor_valid") == "1" and shooter.get("is_interpolated") == "0":
+            try:
+                shooter_xy = np.array([float(shooter["court_x"]), 13.4 - float(shooter["court_y"])])
+            except (KeyError, ValueError):
+                pass
+        fit = fit_outgoing_speed(camera, np.array([int(row["frame_id"]) for row in window]),
+            np.array([[float(row["x"]), float(row["y"])] for row in window]), contact, fps, shooter_xy)
+        # When the monocular 3-D drag fit is underconstrained, fall back to
+        # the calibrated camera geometry instead of a fixed pixel scale.
+        # The old 100 px/m constant under-reported every speed by 2-3x on
+        # broadcast footage, which made realistic 200-400 km/h smashes read
+        # as 60-150 km/h.
+        if fit.get("status") != "estimated" and len(window) >= 3:
+            metric = metric_plane_speed(camera, window, contact, fps, height=contact_height_m)
+            if metric is not None:
+                speed_kmh, samples = metric
+                if speed_kmh <= MAX_PLAUSIBLE_SHOT_KMH:
+                    fit.update(
+                        status="estimated",
+                        reason="metric_height_plane_fallback",
+                        speed_kmh=round(speed_kmh, 1),
+                        sensitivity_low_kmh=None,
+                        sensitivity_high_kmh=None,
+                        available_frame=int(window[-1]["frame_id"]),
+                        observed_frames=len(window),
+                        method="metric_height_plane_v1",
+                    )
+                else:
+                    fit["reason"] = "metric_speed_outlier"
+        result.update(fit)
+        results.append(result)
+    return results

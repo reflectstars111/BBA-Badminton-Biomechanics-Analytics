@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from badminton_data_process.core.config import load_config
@@ -15,7 +17,7 @@ from badminton_data_process.core.schemas import (
     MainViewLabel,
     REJECTED_SEGMENT_FIELDS,
 )
-from badminton_data_process.main_view.scoring import FrameScore, require_opencv, score_frame
+from badminton_data_process.main_view.scoring import FrameScore, measure_frame, require_opencv, score_frame
 
 try:
     import cv2
@@ -92,7 +94,10 @@ def rejected_segments(scores: list[FrameScore], fps: float, sample_every: int, m
 
 def _rejected_row(items: list[FrameScore], fps: float, sample_every: int, index: int) -> dict[str, object]:
     reasons = [item.reject_reason for item in items if item.reject_reason]
-    reason = max(set(reasons), key=reasons.count) if reasons else "low_main_view_score"
+    counts = Counter(reasons)
+    # A tie is not evidence for a more specific cause. Never depend on hash order.
+    reason = max(counts, key=lambda r: (counts[r], r == "low_main_view_score", r),
+                 default="low_main_view_score")
     start = items[0].sample_frame
     end = items[-1].sample_frame + sample_every
     return {
@@ -135,6 +140,8 @@ def analyze_main_view(
     max_reject_score: float = 0.4,
     min_segment_seconds: float = 3.0,
     max_gap_seconds: float = 2.0,
+    motion_samples=None,
+    progress=None,
 ) -> int:
     require_opencv()
     capture = cv2.VideoCapture(str(input_video))
@@ -148,19 +155,14 @@ def analyze_main_view(
 
     scores: list[FrameScore] = []
     previous_corners = None
-    frame_index = 0
-    while True:
-        ok, frame = capture.read()
-        if not ok:
-            break
-        if frame_index % sample_every != 0:
-            frame_index += 1
-            continue
+    def finish(frame_index, frame, evidence):
+        nonlocal previous_corners
         score, corners = score_frame(
             frame,
             frame_index,
             fps,
             previous_corners,
+            measurements=evidence.result() if evidence else None,
             threshold=threshold,
             max_reject_score=max_reject_score,
         )
@@ -169,8 +171,44 @@ def analyze_main_view(
         scores.append(score)
         if score.is_main_view and len(scores) % 10 == 0:
             cv2.imwrite(str(keyframe_dir / f"frame_{frame_index:08d}.jpg"), frame)
-        frame_index += 1
-    capture.release()
+
+    frame_index = 0
+    try:
+        if motion_samples is None:
+            while True:
+                ok, frame = capture.read()
+                if not ok:
+                    break
+                if frame_index % sample_every == 0:
+                    finish(frame_index, frame, None)
+                frame_index += 1
+        else:
+            pending = deque()
+            with ThreadPoolExecutor(max_workers=5) as pool:
+                while capture.grab():
+                    view = frame_index % sample_every == 0
+                    activity = frame_index % motion_samples.every == 0
+                    if view or activity:
+                        ok, frame = capture.retrieve()
+                        if not ok:
+                            raise RuntimeError(f"Missing source frame {frame_index}")
+                        if view:
+                            pending.append((frame_index, frame, pool.submit(measure_frame, frame)))
+                            if len(pending) >= 8:
+                                finish(*pending.popleft())
+                        if activity:
+                            motion_samples.add(frame_index, frame)
+                    frame_index += 1
+                    if progress and frame_index % 300 == 0 and frame_index < reported_frame_count:
+                        progress(frame_index, reported_frame_count)
+                while pending:
+                    finish(*pending.popleft())
+            if reported_frame_count and frame_index != reported_frame_count:
+                raise RuntimeError("Incomplete source scan")
+            if progress:
+                progress(frame_index, frame_index)
+    finally:
+        capture.release()
     frame_count = frame_index if frame_index > 0 else reported_frame_count
 
     frame_rows = [score.to_row() for score in scores]

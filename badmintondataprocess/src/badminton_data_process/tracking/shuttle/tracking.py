@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from functools import lru_cache
 import json
 import math
 import re
@@ -249,10 +250,18 @@ def draw_debug(
     return debug
 
 
+def _new_detector(weights, device, threshold, version):
+    from .tracknet import TrackNetDetector
+    return TrackNetDetector(weights, device=device, vis_threshold=threshold)
+
+
+_cached_detector = lru_cache(maxsize=1)(_new_detector)
+
+
 def process_video_tracknet(
     video_path: Path,
     calibration_dir: Path,
-    debug_dir: Path,
+    debug_dir: Path | None,
     tracknet_weights: str,
     max_missing_frames: int,
     device: str = 'auto',
@@ -261,10 +270,15 @@ def process_video_tracknet(
     low_angle: bool = False,
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
     """Track the shuttle using a TrackNet multi-frame detector."""
-    from badminton_data_process.tracking.shuttle.tracknet import HEIGHT, WIDTH, TrackNetDetector
+    from .tracknet import HEIGHT, WIDTH
 
     require_opencv()
-    detector = TrackNetDetector(tracknet_weights, device=device, vis_threshold=vis_threshold)
+    prepared = debug_dir is None
+    if prepared:
+        weights = Path(tracknet_weights)
+        detector = _cached_detector(str(weights.resolve()), device, vis_threshold, weights.stat().st_mtime_ns)
+    else:
+        detector = _new_detector(tracknet_weights, device, vis_threshold, None)
     capture = cv2.VideoCapture(str(video_path))
     if not capture.isOpened():
         return [], {
@@ -284,18 +298,23 @@ def process_video_tracknet(
     corners = load_calibration(calibration_dir / f'{video_path.stem}.json')
     search_mask = build_search_mask((height, width, 3), corners)
 
+    median = None
     frames: list[np.ndarray] = []
-    while True:
-        ok, frame = capture.read()
-        if not ok:
-            break
-        # Keep low-angle inference in model resolution. Decode full size again
-        # for the debug video rather than retaining a full HD rally in RAM.
-        frames.append(cv2.resize(frame, (WIDTH, HEIGHT)) if low_angle else frame)
-    capture.release()
+    try:
+        if prepared and not low_angle:
+            from .background import prepare_frames
+            frames, median = prepare_frames(capture, (WIDTH, HEIGHT), detector.device, video_path.parent)
+        else:
+            while True:
+                ok, frame = capture.read()
+                if not ok:
+                    break
+                frames.append(cv2.resize(frame, (WIDTH, HEIGHT)) if low_angle else frame)
+    finally:
+        capture.release()
 
     frame_count = len(frames)
-    total_work_units = frame_count * 2
+    total_work_units = frame_count if prepared else frame_count * 2
 
     def report_detection_progress(current: int, _total: int) -> None:
         if progress_callback is not None:
@@ -307,19 +326,26 @@ def process_video_tracknet(
             'search_mask': search_mask,
             'low_angle': low_angle,
             'source_size': (width, height),
+            'median': median,
+            'prepared': prepared,
             'fps': fps,
             'progress_callback': report_detection_progress,
         },
     )
 
-    debug_dir = ensure_dir(debug_dir)
-    debug_video_path = debug_dir / f'{video_path.stem}.mp4'
-    writer = cv2.VideoWriter(
-        str(debug_video_path),
-        cv2.VideoWriter_fourcc(*'mp4v'),
-        fps,
-        (width, height),
-    )
+    if prepared and len(detections) != frame_count:
+        raise RuntimeError("Incomplete TrackNet predictions")
+    writer = None
+    debug_video_path = ""
+    if debug_dir is not None:
+        debug_dir = ensure_dir(debug_dir)
+        debug_video_path = debug_dir / f'{video_path.stem}.mp4'
+        writer = cv2.VideoWriter(
+            str(debug_video_path),
+            cv2.VideoWriter_fourcc(*'mp4v'),
+            fps,
+            (width, height),
+        )
 
     rows: list[dict[str, object]] = []
     rally_id = rally_id_from_stem(video_path.stem)
@@ -329,7 +355,7 @@ def process_video_tracknet(
     prev_velocity: tuple[float, float] | None = None
     missing_count = 0
 
-    if low_angle:
+    if low_angle and writer is not None:
         frames.clear()
         capture = cv2.VideoCapture(str(video_path))
     for frame_id, detection in enumerate(detections):
@@ -388,22 +414,25 @@ def process_video_tracknet(
         )
         if low_angle:
             rows[-1]["observation_source"] = "interpolated" if interpolated else detection["observation_source"]
-            ok, frame = capture.read()
-            if not ok:
-                writer.release()
-                capture.release()
-                raise RuntimeError(f"Cannot decode shuttle preview at frame {frame_id}")
-        else:
-            frame = frames[frame_id]
-        writer.write(draw_debug(frame, corners, point, confidence, interpolated))
-        if progress_callback is not None and (
+        if writer is not None:
+            if low_angle:
+                ok, frame = capture.read()
+                if not ok:
+                    writer.release()
+                    capture.release()
+                    raise RuntimeError(f"Cannot decode shuttle preview at frame {frame_id}")
+            else:
+                frame = frames[frame_id]
+            writer.write(draw_debug(frame, corners, point, confidence, interpolated))
+        if not prepared and progress_callback is not None and (
             frame_id + 1 == frame_count or (frame_id + 1) % 10 == 0
         ):
             progress_callback(frame_count + frame_id + 1, total_work_units)
 
-    if low_angle:
-        capture.release()
-    writer.release()
+    if writer is not None:
+        if low_angle:
+            capture.release()
+        writer.release()
     return rows, {
         'video_path': str(video_path),
         'video_stem': video_path.stem,
@@ -419,7 +448,7 @@ def process_video_tracknet(
 def process_video(
     video_path: Path,
     calibration_dir: Path,
-    debug_dir: Path,
+    debug_dir: Path | None,
     diff_threshold: int,
     max_jump: float,
     max_missing_frames: int,
@@ -628,7 +657,7 @@ def track_shuttle(
     calibration_dir: Path,
     output_csv: Path,
     summary_csv: Path,
-    debug_dir: Path,
+    debug_dir: Path | None,
     diff_threshold: int,
     max_jump: float,
     max_missing_frames: int,
@@ -653,51 +682,37 @@ def track_shuttle(
         capture = cv2.VideoCapture(str(video_path))
         frame_counts.append(int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0))
         capture.release()
-    multiplier = 2 if model in {'tracknet', 'wfbarnet'} else 1
+    multiplier = 2 if model in {'tracknet', 'wfbarnet'} and debug_dir is not None else 1
     work_units = [frame_count * multiplier for frame_count in frame_counts]
-    total_work_units = sum(work_units)
-    completed_work_units = 0
-    if progress_callback is not None:
-        progress_callback(0, total_work_units)
-    all_rows: list[dict[str, object]] = []
-    summaries: list[dict[str, object]] = []
+    from badminton_data_process.tracking.parallel import track_rallies
 
-    for video_path, video_work_units in zip(videos, work_units):
-        def report_video_progress(current: int, _total: int) -> None:
-            if progress_callback is not None:
-                progress_callback(completed_work_units + current, total_work_units)
-
-        rows, summary = process_video(
-            video_path=video_path,
-            calibration_dir=calibration_dir,
-            debug_dir=debug_dir,
-            diff_threshold=diff_threshold,
-            max_jump=max_jump,
-            max_missing_frames=max_missing_frames,
-            min_brightness=min_brightness,
-            min_candidate_area=min_candidate_area,
-            max_candidate_area=max_candidate_area,
-            max_candidate_size=max_candidate_size,
-            direction_weight=direction_weight,
-            speed_weight=speed_weight,
-            model=model,
-            tracknet_weights=tracknet_weights,
-            tracknet_device=tracknet_device,
-            tracknet_vis_threshold=tracknet_vis_threshold,
-            wfbarnet_weights=wfbarnet_weights,
-            wfbarnet_threshold=wfbarnet_threshold,
-            progress_callback=report_video_progress,
-            low_angle=low_angle,
-        )
-        all_rows.extend(rows)
-        summaries.append(summary)
-        print(
-            f"{video_path.name}: {summary['status']} "
-            f"(visible={summary['visible_rows']}, interpolated={summary['interpolated_rows']})"
-        )
-        completed_work_units += video_work_units
-        if progress_callback is not None:
-            progress_callback(completed_work_units, total_work_units)
+    options = dict(
+        calibration_dir=calibration_dir,
+        debug_dir=debug_dir,
+        diff_threshold=diff_threshold,
+        max_jump=max_jump,
+        max_missing_frames=max_missing_frames,
+        min_brightness=min_brightness,
+        min_candidate_area=min_candidate_area,
+        max_candidate_area=max_candidate_area,
+        max_candidate_size=max_candidate_size,
+        direction_weight=direction_weight,
+        speed_weight=speed_weight,
+        model=model,
+        tracknet_weights=tracknet_weights,
+        tracknet_device=tracknet_device,
+        tracknet_vis_threshold=tracknet_vis_threshold,
+        wfbarnet_weights=wfbarnet_weights,
+        wfbarnet_threshold=wfbarnet_threshold,
+        low_angle=low_angle,
+    )
+    results = track_rallies(
+        process_video, videos, work_units, options, progress_callback,
+        parallel=model == "tracknet" and tracknet_device == "cuda",
+    )
+    _cached_detector.cache_clear()
+    all_rows = [row for rows, _ in results for row in rows]
+    summaries = [summary for _, summary in results]
 
     extra = ["observation_source"] if low_angle and model == "tracknet" else []
     write_csv_rows(output_csv, TRACK_FIELDNAMES + extra, all_rows)

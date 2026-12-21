@@ -118,182 +118,20 @@ def reconstruct_rallies(rallies_csv, tracks_csv, players_csv, events_csv, calibr
                 and float(row.get("shuttle_wrist_distance_ratio") or 1) <= .30):
             corroborated[stem][frame] = role
 
-    def player_prior(stem, player, frame):
-        points = positions[stem, player]
-        closest = min(range(frame - 4, frame + 5), key=lambda i: abs(i - frame) if i in points else 10)
-        return points.get(closest)
+    from .rally_pool import ordered_map
 
     points_3d, shot_reports, rally_reports = [], [], []
     rallies = read_csv_rows(rallies_csv)
-    for index, rally in enumerate(rallies):
-        video = Path(rally["output_path"])
-        stem, rally_id = video.stem, rally["rally_id"]
-        capture = cv2.VideoCapture(str(video))
-        try:
-            width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
-            height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
-            fps = float(capture.get(cv2.CAP_PROP_FPS))
-            frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
-        finally:
-            capture.release()
-        contacts = dict(hits[stem] if len(hits[stem]) >= 2 else candidates[stem])
-        source = "hitnet" if len(hits[stem]) >= 2 else "action_candidates"
-        if source == "hitnet" and fps > 0:
-            original_frames = list(contacts)
-            for frame, role in corroborated[stem].items():
-                nearest = min(original_frames, key=lambda f: abs(f - frame))
-                if abs(nearest - frame) <= round(.17 * fps):
-                    contacts[nearest] = role
-                else:
-                    contacts[frame] = role
-            if corroborated[stem]:
-                source = "hitnet_with_corroborated_actions"
-        report = {"video_stem": stem, "rally_id": rally_id, "contact_source": source,
-                  "estimated_shots": 0, "reason": ""}
+    jobs = []
+    for rally in rallies:
+        stem = Path(rally["output_path"]).stem
+        jobs.append((rally, calibration_dir, net_top_points, observations[stem],
+                     {role: positions[stem, role] for role in ("near", "far")},
+                     hits[stem], candidates[stem], corroborated[stem]))
+    for index, (points, shots, report) in enumerate(ordered_map(_fit_rally, jobs)):
+        points_3d.extend(points)
+        shot_reports.extend(shots)
         rally_reports.append(report)
-        try:
-            if not np.isfinite(fps) or fps <= 0 or frame_count < 1:
-                raise ValueError("invalid_video_metadata")
-            calibration_file = calibration_dir / f"{stem}.json"
-            if not calibration_file.is_file():
-                raise ValueError("court_calibration_missing")
-            calibration = read_json(calibration_file)
-            if calibration.get("validated") is not True:
-                raise ValueError("court_calibration_not_validated")
-            net = None if net_top_points is None else np.asarray(net_top_points).reshape(2, 2) * [width, height]
-            camera = calibrate_metric_camera(calibration["image_points_tl_tr_br_bl"], width, height, net)
-        except (ValueError, cv2.error, np.linalg.LinAlgError) as exc:
-            report["reason"] = str(exc)
-        else:
-            report["camera_method"] = camera.method
-            report["camera_rmse_px"] = round(camera.rmse_px, 3)
-            frames = sorted(frame for frame in contacts if 0 <= frame < frame_count)
-            observed = observations[stem]
-            for shot_id, (start, stop) in enumerate(zip(frames, frames[1:]), 1):
-                shot = {"video_stem": stem, "rally_id": rally_id, "shot_id": shot_id,
-                        "player_id": contacts[start], "start_frame": start, "end_frame": stop,
-                        "status": "not_eligible", "reason": "insufficient_observed_frames"}
-                shot_reports.append(shot)
-                sample_frames = np.arange(start, stop)
-                used = np.array([frame for frame in sample_frames if frame in observed], dtype=int)
-                shot["observed_frames"] = len(used)
-                if len(used) < 7:
-                    continue
-                max_gap = max(3, round(.10 * fps))
-                chunks = np.split(used, np.flatnonzero(np.diff(used) > max_gap) + 1)
-                full = (len(chunks) == 1 and used[0] - start <= 4 and stop - used[-1] <= 5
-                        and (stop - start) / fps <= 3)
-                shot["reason"] = "incomplete_track_between_contacts" if not full else "trajectory_fit_failed"
-                segment_candidates = []
-                if full:
-                    segment_candidates.append((used, start, stop, True))
-                # Fit one physical flight across an occlusion only when both
-                # sides have independent observations in this contact interval.
-                bridge_limit = max(max_gap, round(.60 * fps))
-                bridge_groups = np.split(used, np.flatnonzero(np.diff(used) > bridge_limit) + 1)
-                for group in sorted(bridge_groups, key=len, reverse=True):
-                    breaks = np.flatnonzero(np.diff(group) > max_gap) + 1
-                    if not len(breaks) or (group[-1] - group[0]) / fps > 3:
-                        continue
-                    if any(len(side) < 3 for side in np.split(group, breaks)):
-                        continue
-                    first, last = int(group[0]), int(group[-1]) + 1
-                    segment_candidates.append((group, first, last, first-start <= 4 and stop-last <= 4))
-                    # An isolated false-detection island can sit in the middle of
-                    # a genuine gap. Try dropping it, but require good residuals
-                    # on the remaining islands and strong disagreement with it.
-                    islands = np.split(group, breaks)
-                    for i in range(1, len(islands) - 1):
-                        discarded = islands[i]
-                        left, right = islands[i-1], islands[i+1]
-                        if len(discarded) >= min(len(left), len(right)) or right[0]-left[-1] > bridge_limit:
-                            continue
-                        for trim in (0, max_gap):
-                            joined = np.r_[left[trim:], right]
-                            if len(left) - trim >= 4:
-                                segment_candidates.append((joined, int(joined[0]), int(joined[-1])+1, False))
-                for chunk in sorted(chunks, key=len, reverse=True):
-                    if len(chunk) >= 7 and (chunk[-1] - chunk[0]) / fps <= 3:
-                        segment_candidates.append((chunk, int(chunk[0]), int(chunk[-1])+1, False))
-                # Some intervals contain a missed hit or a transient false detection.
-                # Try bounded subintervals while retaining the same residual gate.
-                for chunk in chunks:
-                    if len(chunk) < 18:
-                        continue
-                    width_frames = max(12, round(.42 * fps))
-                    windows = []
-                    for pivot in chunk[::max(5, width_frames // 2)]:
-                        local = chunk[(chunk >= pivot) & (chunk < pivot + width_frames)]
-                        if len(local) >= max(9, round(.17 * fps)):
-                            windows.append((local, int(local[0]), int(local[-1]) + 1, False))
-                    segment_candidates.extend(sorted(windows, key=lambda window: -len(window[0])))
-                for selected, first, last, complete in segment_candidates:
-                    span = np.arange(first, last)
-                    bridge_breaks = np.flatnonzero(np.diff(selected) > max_gap) + 1
-                    min_density = .50 if len(bridge_breaks) else .65
-                    if len(selected) / len(span) < min_density or (selected[-1]-selected[0])/fps < .12:
-                        continue
-                    if not complete and np.linalg.norm(np.ptp([observed[f] for f in selected], axis=0)) < 35:
-                        continue
-                    reliable_roles = contacts[start] != contacts[stop]
-                    shooter = player_prior(stem, contacts[start], start) if complete and reliable_roles else None
-                    receiver = player_prior(stem, contacts[stop], stop) if complete and reliable_roles else None
-                    ts = (selected - first) / fps
-                    pixels = np.asarray([observed[frame] for frame in selected])
-                    track, rmse = fit_flight(camera, ts, pixels, np.arange(last-first+1) / fps, shooter, receiver, bridge=bool(len(bridge_breaks)))
-                    if track is None or rmse is None:
-                        continue
-                    if rmse > max(14., .009 * max(width, height)):
-                        if complete:
-                            shot.update(reason="high_reprojection_error", fit_rmse_px=round(rmse, 3))
-                        continue
-                    ys = track[:, 1] - 6.7
-                    crossing = np.flatnonzero(ys[:-1] * ys[1:] < 0)
-                    if any(np.interp(0, sorted(ys[i:i+2]), track[i:i+2, 2][np.argsort(ys[i:i+2])]) < 1.43
-                           for i in crossing):
-                        continue
-                    support = np.linalg.norm(camera.project(track[selected-first,:3]) - pixels, axis=1)
-                    if np.mean(support < max(18., .012 * max(width, height))) < .8:
-                        continue
-                    if len(bridge_breaks):
-                        # A fit must agree with every observed island, including
-                        # the samples immediately before and after each gap.
-                        pixel_gate = max(12., .006 * max(width, height))
-                        if any(np.median(island) > pixel_gate for island in np.split(support, bridge_breaks)):
-                            continue
-                        if any(np.max(support[i-2:i+2]) > 1.5 * pixel_gate for i in bridge_breaks):
-                            continue
-                    bridged = [(int(selected[i-1])+1, int(selected[i])) for i in bridge_breaks]
-                    selected_frames = set(selected)
-                    discarded = sorted(f for f in span if f in observed and f not in selected_frames)
-                    if discarded:
-                        discarded_error = np.linalg.norm(
-                            camera.project(track[np.asarray(discarded)-first,:3]) -
-                            np.asarray([observed[f] for f in discarded]), axis=1
-                        )
-                        if np.min(discarded_error) < 50:
-                            continue
-                    shot.update(status="estimated", reason="", fit_rmse_px=round(rmse, 3),
-                                bridged_intervals=bridged,
-                                bridged_frames=sum(b-a for a,b in bridged),
-                                reconstruction_span="full" if complete else "partial",
-                                first_reconstructed_frame=first, end_reconstructed_frame=last,
-                                reconstructed_observations=len(selected))
-                    report["estimated_shots"] += 1
-                    for frame, (x, y, z, *_velocity) in zip(span, track[:-1], strict=True):
-                        supported = frame in selected_frames
-                        pixel = observed[frame] if supported else [None, None]
-                        points_3d.append(dict(video_stem=stem, rally_id=rally_id, shot_id=shot_id,
-                            frame_id=int(frame), timestamp=round(frame / fps, 6),
-                            x_m=round(x, 4), y_m=round(y, 4), z_m=round(max(0., z), 4),
-                            observed_x_px=pixel[0], observed_y_px=pixel[1], observed_2d=int(supported),
-                            sample_evidence=("observed_support" if supported else
-                                             "bridged_occlusion" if any(a <= frame < b for a,b in bridged) else
-                                             "inferred_short_gap"),
-                            qualification="experimental" if complete else "experimental_partial"))
-                    break
-            if not report["estimated_shots"]:
-                report["reason"] = "no_flight_passed" if len(frames) >= 2 else "fewer_than_two_contacts"
         if progress_callback is not None:
             progress_callback("shuttle_reconstruction_3d", index + 1, len(rallies))
 
@@ -310,6 +148,184 @@ def reconstruct_rallies(rallies_csv, tracks_csv, players_csv, events_csv, calibr
     else:
         plot_path.unlink(missing_ok=True)
     return summary
+
+
+def _fit_rally(job):
+    (rally, calibration_dir, net_top_points, observed, positions, hits, candidates, corroborated) = job
+    points_3d, shot_reports = [], []
+
+    def player_prior(stem, player, frame):
+        points = positions.get(player, {})
+        closest = min(range(frame - 4, frame + 5), key=lambda i: abs(i - frame) if i in points else 10)
+        return points.get(closest)
+
+    video = Path(rally["output_path"])
+    stem, rally_id = video.stem, rally["rally_id"]
+    capture = cv2.VideoCapture(str(video))
+    try:
+        width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        fps = float(capture.get(cv2.CAP_PROP_FPS))
+        frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+    finally:
+        capture.release()
+    contacts = dict(hits if len(hits) >= 2 else candidates)
+    source = "hitnet" if len(hits) >= 2 else "action_candidates"
+    if source == "hitnet" and fps > 0:
+        original_frames = list(contacts)
+        for frame, role in corroborated.items():
+            nearest = min(original_frames, key=lambda f: abs(f - frame))
+            if abs(nearest - frame) <= round(.17 * fps):
+                contacts[nearest] = role
+            else:
+                contacts[frame] = role
+        if corroborated:
+            source = "hitnet_with_corroborated_actions"
+    report = {"video_stem": stem, "rally_id": rally_id, "contact_source": source,
+              "estimated_shots": 0, "reason": ""}
+    try:
+        if not np.isfinite(fps) or fps <= 0 or frame_count < 1:
+            raise ValueError("invalid_video_metadata")
+        calibration_file = calibration_dir / f"{stem}.json"
+        if not calibration_file.is_file():
+            raise ValueError("court_calibration_missing")
+        calibration = read_json(calibration_file)
+        if calibration.get("validated") is not True:
+            raise ValueError("court_calibration_not_validated")
+        net = None if net_top_points is None else np.asarray(net_top_points).reshape(2, 2) * [width, height]
+        camera = calibrate_metric_camera(calibration["image_points_tl_tr_br_bl"], width, height, net)
+    except (ValueError, cv2.error, np.linalg.LinAlgError) as exc:
+        report["reason"] = str(exc)
+    else:
+        report["camera_method"] = camera.method
+        report["camera_rmse_px"] = round(camera.rmse_px, 3)
+        frames = sorted(frame for frame in contacts if 0 <= frame < frame_count)
+        for shot_id, (start, stop) in enumerate(zip(frames, frames[1:]), 1):
+            shot = {"video_stem": stem, "rally_id": rally_id, "shot_id": shot_id,
+                    "player_id": contacts[start], "start_frame": start, "end_frame": stop,
+                    "status": "not_eligible", "reason": "insufficient_observed_frames"}
+            shot_reports.append(shot)
+            sample_frames = np.arange(start, stop)
+            used = np.array([frame for frame in sample_frames if frame in observed], dtype=int)
+            shot["observed_frames"] = len(used)
+            if len(used) < 7:
+                continue
+            max_gap = max(3, round(.10 * fps))
+            chunks = np.split(used, np.flatnonzero(np.diff(used) > max_gap) + 1)
+            full = (len(chunks) == 1 and used[0] - start <= 4 and stop - used[-1] <= 5
+                    and (stop - start) / fps <= 3)
+            shot["reason"] = "incomplete_track_between_contacts" if not full else "trajectory_fit_failed"
+            segment_candidates = []
+            if full:
+                segment_candidates.append((used, start, stop, True))
+            # Fit one physical flight across an occlusion only when both
+            # sides have independent observations in this contact interval.
+            bridge_limit = max(max_gap, round(.60 * fps))
+            bridge_groups = np.split(used, np.flatnonzero(np.diff(used) > bridge_limit) + 1)
+            for group in sorted(bridge_groups, key=len, reverse=True):
+                breaks = np.flatnonzero(np.diff(group) > max_gap) + 1
+                if not len(breaks) or (group[-1] - group[0]) / fps > 3:
+                    continue
+                if any(len(side) < 3 for side in np.split(group, breaks)):
+                    continue
+                first, last = int(group[0]), int(group[-1]) + 1
+                segment_candidates.append((group, first, last, first-start <= 4 and stop-last <= 4))
+                # An isolated false-detection island can sit in the middle of
+                # a genuine gap. Try dropping it, but require good residuals
+                # on the remaining islands and strong disagreement with it.
+                islands = np.split(group, breaks)
+                for i in range(1, len(islands) - 1):
+                    discarded = islands[i]
+                    left, right = islands[i-1], islands[i+1]
+                    if len(discarded) >= min(len(left), len(right)) or right[0]-left[-1] > bridge_limit:
+                        continue
+                    for trim in (0, max_gap):
+                        joined = np.r_[left[trim:], right]
+                        if len(left) - trim >= 4:
+                            segment_candidates.append((joined, int(joined[0]), int(joined[-1])+1, False))
+            for chunk in sorted(chunks, key=len, reverse=True):
+                if len(chunk) >= 7 and (chunk[-1] - chunk[0]) / fps <= 3:
+                    segment_candidates.append((chunk, int(chunk[0]), int(chunk[-1])+1, False))
+            # Some intervals contain a missed hit or a transient false detection.
+            # Try bounded subintervals while retaining the same residual gate.
+            for chunk in chunks:
+                if len(chunk) < 18:
+                    continue
+                width_frames = max(12, round(.42 * fps))
+                windows = []
+                for pivot in chunk[::max(5, width_frames // 2)]:
+                    local = chunk[(chunk >= pivot) & (chunk < pivot + width_frames)]
+                    if len(local) >= max(9, round(.17 * fps)):
+                        windows.append((local, int(local[0]), int(local[-1]) + 1, False))
+                segment_candidates.extend(sorted(windows, key=lambda window: -len(window[0])))
+            for selected, first, last, complete in segment_candidates:
+                span = np.arange(first, last)
+                bridge_breaks = np.flatnonzero(np.diff(selected) > max_gap) + 1
+                min_density = .50 if len(bridge_breaks) else .65
+                if len(selected) / len(span) < min_density or (selected[-1]-selected[0])/fps < .12:
+                    continue
+                if not complete and np.linalg.norm(np.ptp([observed[f] for f in selected], axis=0)) < 35:
+                    continue
+                reliable_roles = contacts[start] != contacts[stop]
+                shooter = player_prior(stem, contacts[start], start) if complete and reliable_roles else None
+                receiver = player_prior(stem, contacts[stop], stop) if complete and reliable_roles else None
+                ts = (selected - first) / fps
+                pixels = np.asarray([observed[frame] for frame in selected])
+                track, rmse = fit_flight(camera, ts, pixels, np.arange(last-first+1) / fps, shooter, receiver, bridge=bool(len(bridge_breaks)))
+                if track is None or rmse is None:
+                    continue
+                if rmse > max(14., .009 * max(width, height)):
+                    if complete:
+                        shot.update(reason="high_reprojection_error", fit_rmse_px=round(rmse, 3))
+                    continue
+                ys = track[:, 1] - 6.7
+                crossing = np.flatnonzero(ys[:-1] * ys[1:] < 0)
+                if any(np.interp(0, sorted(ys[i:i+2]), track[i:i+2, 2][np.argsort(ys[i:i+2])]) < 1.43
+                       for i in crossing):
+                    continue
+                support = np.linalg.norm(camera.project(track[selected-first,:3]) - pixels, axis=1)
+                if np.mean(support < max(18., .012 * max(width, height))) < .8:
+                    continue
+                if len(bridge_breaks):
+                    # A fit must agree with every observed island, including
+                    # the samples immediately before and after each gap.
+                    pixel_gate = max(12., .006 * max(width, height))
+                    if any(np.median(island) > pixel_gate for island in np.split(support, bridge_breaks)):
+                        continue
+                    if any(np.max(support[i-2:i+2]) > 1.5 * pixel_gate for i in bridge_breaks):
+                        continue
+                bridged = [(int(selected[i-1])+1, int(selected[i])) for i in bridge_breaks]
+                selected_frames = set(selected)
+                discarded = sorted(f for f in span if f in observed and f not in selected_frames)
+                if discarded:
+                    discarded_error = np.linalg.norm(
+                        camera.project(track[np.asarray(discarded)-first,:3]) -
+                        np.asarray([observed[f] for f in discarded]), axis=1
+                    )
+                    if np.min(discarded_error) < 50:
+                        continue
+                shot.update(status="estimated", reason="", fit_rmse_px=round(rmse, 3),
+                            bridged_intervals=bridged,
+                            bridged_frames=sum(b-a for a,b in bridged),
+                            reconstruction_span="full" if complete else "partial",
+                            first_reconstructed_frame=first, end_reconstructed_frame=last,
+                            reconstructed_observations=len(selected))
+                report["estimated_shots"] += 1
+                for frame, (x, y, z, *_velocity) in zip(span, track[:-1], strict=True):
+                    supported = frame in selected_frames
+                    pixel = observed[frame] if supported else [None, None]
+                    points_3d.append(dict(video_stem=stem, rally_id=rally_id, shot_id=shot_id,
+                        frame_id=int(frame), timestamp=round(frame / fps, 6),
+                        x_m=round(x, 4), y_m=round(y, 4), z_m=round(max(0., z), 4),
+                        observed_x_px=pixel[0], observed_y_px=pixel[1], observed_2d=int(supported),
+                        sample_evidence=("observed_support" if supported else
+                                         "bridged_occlusion" if any(a <= frame < b for a,b in bridged) else
+                                         "inferred_short_gap"),
+                        qualification="experimental" if complete else "experimental_partial"))
+                break
+        if not report["estimated_shots"]:
+            report["reason"] = "no_flight_passed" if len(frames) >= 2 else "fewer_than_two_contacts"
+    return points_3d, shot_reports, report
 
 
 def plot_trajectories(points, path):

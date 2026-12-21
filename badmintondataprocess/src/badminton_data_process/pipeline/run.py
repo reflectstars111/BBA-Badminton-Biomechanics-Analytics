@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import logging
+import os
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable
@@ -244,6 +246,11 @@ def run_pipeline(
     biomechanics_match_summary_json = layout.biomechanics_match_summary_json
     ensure_dir(layout.demo_dir)
 
+    fast_analysis = os.getenv("BBA_ANALYSIS_FAST") == "1"
+    samples = None
+    if fast_analysis and StageName.MAIN_VIEW not in completed:
+        from badminton_data_process.rally.activity import MotionSamples
+        samples = MotionSamples(cfg.rally_segmentation.sample_every)
     if StageName.MAIN_VIEW not in completed:
         main_view_cfg = cfg.main_view
         with stage_report(
@@ -263,6 +270,9 @@ def run_pipeline(
                     input_video=input_video,
                     output_dir=main_view_dir,
                     sample_every=main_view_cfg.sample_every,
+                    motion_samples=samples,
+                    progress=(lambda n, total: progress_callback("main_view", n, total))
+                    if progress_callback else None,
                     threshold=main_view_cfg.threshold,
                     max_reject_score=main_view_cfg.max_reject_score,
                     min_segment_seconds=main_view_cfg.min_segment_seconds,
@@ -318,6 +328,7 @@ def run_pipeline(
                     metadata_csv=rallies_csv,
                     decisions_csv=rally_decisions_csv,
                     sample_every=rally_cfg.sample_every,
+                    motion_samples=samples,
                     min_rally_seconds=rally_cfg.min_rally_seconds,
                     max_rally_seconds=rally_cfg.max_rally_seconds,
                     max_gap_seconds=rally_cfg.max_gap_seconds,
@@ -498,7 +509,7 @@ def run_pipeline(
                     calibration_dir=calibration_dir,
                     output_csv=player_csv,
                     summary_csv=player_summary_csv,
-                    debug_dir=ensure_dir(layout.player_tracking_debug_dir),
+                    debug_dir=None if fast_analysis else ensure_dir(layout.player_tracking_debug_dir),
                     detector=player_cfg.detector,
                     yolo_model_name=player_cfg.yolo_model,
                     yolo_confidence=player_cfg.yolo_confidence,
@@ -567,7 +578,7 @@ def run_pipeline(
                     calibration_dir=calibration_dir,
                     output_csv=shuttle_csv,
                     summary_csv=shuttle_summary_csv,
-                    debug_dir=ensure_dir(layout.shuttle_tracking_debug_dir),
+                    debug_dir=None if fast_analysis and shuttle_cfg.model == "tracknet" else ensure_dir(layout.shuttle_tracking_debug_dir),
                     diff_threshold=shuttle_cfg.diff_threshold,
                     max_jump=shuttle_cfg.max_jump,
                     max_missing_frames=shuttle_cfg.max_missing_frames,
@@ -935,6 +946,7 @@ def run_pipeline(
             stage.complete(f'{reconstruction["estimated_shots"]}/{reconstruction["candidate_shots"]} flights estimated')
 
     demo_cfg = cfg.demo_rendering
+    direct = fast_analysis and demo_cfg.browser_compatible and not demo_cfg.preserve_audio
     demo_output = layout.demo_output(demo_cfg.output_filename)
     demo_intermediate = layout.demo_intermediate_output(demo_cfg.output_filename)
     if demo_cfg.enabled and not skip_demo and StageName.DEMO_RENDERING not in completed:
@@ -951,7 +963,7 @@ def run_pipeline(
                 str(action_events_csv),
                 str(swing_phases_csv),
             ],
-            outputs=[str(demo_intermediate), str(demo_output)] + (
+            outputs=([str(demo_output)] if direct else [str(demo_intermediate), str(demo_output)]) + (
                 [str(layout.shot_speeds_csv), str(layout.shot_speeds_json)] if cfg.shot_speed.enabled else []
             ),
             parameters={**asdict(demo_cfg), "shot_speed": asdict(cfg.shot_speed)},
@@ -977,7 +989,7 @@ def run_pipeline(
                 stage.require_artifact(inspect_file(layout.shot_speeds_json,
                     name="outgoing speed evidence and refusal reasons"))
             render_target = demo_intermediate if demo_cfg.browser_compatible else demo_output
-            render_demo(
+            render_options = dict(
                 rallies_csv=rallies_csv,
                 player_tracks_csv=player_smoothed_csv,
                 shuttle_tracks_csv=shuttle_smoothed_csv,
@@ -986,7 +998,6 @@ def run_pipeline(
                 tactics_summary_csv=tactics_summary_csv,
                 action_events_csv=action_events_csv,
                 swing_phases_csv=swing_phases_csv,
-                output_video=render_target,
                 max_rallies=demo_cfg.max_rallies,
                 trail_length=demo_cfg.trail_length,
                 event_hold_frames=demo_cfg.event_hold_frames,
@@ -995,7 +1006,17 @@ def run_pipeline(
                 codec=demo_cfg.codec,
                 shot_speeds_csv=layout.shot_speeds_csv if cfg.shot_speed.enabled else None,
             )
-            if demo_cfg.browser_compatible:
+            if direct:
+                from badminton_data_process.media.nv_writer import EncodeError, render_browser
+
+                try:
+                    render_browser(demo_output, render_options, progress_callback)
+                except EncodeError:
+                    logging.getLogger(__name__).exception("Retrying demo with software encoder")
+                    direct = False
+            if not direct:
+                render_demo(output_video=render_target, **render_options)
+            if demo_cfg.browser_compatible and not direct:
                 stage.require_artifact(
                     inspect_video(render_target, name="OpenCV diagnostic demo video")
                 )

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>比赛上传 · BBA</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f4;color:#132f2b;font:16px/1.6 system-ui,sans-serif}
+main{max-width:620px;margin:5vh auto;padding:0 16px}header,.row{display:flex;align-items:center;gap:12px;justify-content:space-between}
+header{font-weight:800;letter-spacing:1px}section{background:white;border:1px solid #d5e2dd;border-radius:18px;padding:clamp(18px,5vw,32px);margin-top:18px}
+h1{font-size:26px;margin:0 0 8px}p,small{font-size:14px;color:#496460;margin:6px 0 16px}label{display:block;margin:14px 0}
+input,button{font:inherit;border:1px solid #ccdad5;border-radius:10px;padding:10px 14px;width:100%;background:white;color:inherit}
+input{margin-top:4px}input[type=file]{border:1px dashed #548379;background:#f5fbf9;padding:20px 10px}
+button{cursor:pointer;font-weight:600}button.primary{background:#036957;color:white;border-color:#036957}
+button:disabled{opacity:.5;cursor:default}button:not(.primary){width:auto;white-space:nowrap;font-size:14px}
+progress{width:100%;height:14px;accent-color:#03846c;margin-top:10px}#percent{color:#036957;font-variant-numeric:tabular-nums}
+#status{margin:18px 0 0;font-weight:600}#status.error{color:#9c2c1a}code{display:block;background:#e7f3ee;border-radius:6px;font-size:14px;padding:8px;margin:10px 0;user-select:all}
+#list>div{padding:12px 0;border-top:1px solid #e4ece8;font-size:14px}main{overflow-wrap:anywhere}
+#preview{width:100%;display:block;border-radius:10px;margin:14px 0} [hidden]{display:none!important}
+</style>
+<script defer src="/api/v1/transfer-assets/sha256.js"></script>
+<script defer src="/api/v1/transfer-assets/upload.js"></script>
+</head>
+<body>
+<main>
+<header><span>BBA　/　比赛上传</span><button id="logout" hidden>退出登录</button></header>
+<section id="auth">
+<h1>登录后上传比赛</h1>
+<p>使用手机端账号。恢复上次上传时，请用同一账号选择原视频。</p>
+<form id="login" method="post">
+<label>账号<input id="username" required autocomplete="username"></label>
+<label>密码<input id="password" type="password" required autocomplete="current-password"></label>
+<button class="primary" id="signin">登录</button>
+</form>
+</section>
+<section id="panel" hidden>
+<h1>选择比赛录像</h1>
+<p id="policy"></p>
+<label>视频文件<input id="file" type="file" accept=".mp4,.mov,.mkv,.avi"></label>
+<div class="row"><strong id="name">尚未选择</strong><strong id="percent"></strong></div>
+<progress value="0" max="1" aria-label="当前阶段进度"></progress>
+<p id="detail">大文件建议连接 Wi-Fi。暂停后可在 48 小时内续传。</p>
+<div class="row"><button id="go" class="primary" disabled>开始上传</button><button id="pause" disabled>暂停</button></div>
+<div id="result" hidden>
+<code id="key"></code>
+<button id="show">查看标定预览</button>
+<img id="preview" alt="比赛标定预览" hidden>
+</div>
+</section>
+<div id="status" role="status" aria-live="polite"></div>
+<section id="pending" hidden>
+<div class="row"><strong>未完成的上传</strong><button id="refresh">刷新</button></div>
+<p>选回原文件即可续传。处理中的视频可直接查看进度。</p>
+<div id="list"></div>
+</section>
+</main>
+</body>
+</html>

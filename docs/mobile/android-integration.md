@@ -1,6 +1,8 @@
 # Android 真实联调指南
 
-**用户上传比赛**请优先接入[个人预判、自动换边与比赛基线](personal-training.md)。[浏览器联调入口](https://bba-api.reflectstars.dev/api/v1/practice/play?mine=1) 默认选择已完成的个人比赛。无需改变原有上传流程。
+**先接入 [大文件分片上传](resumable-upload.md)**。公网视频走 `transfers`，以 状态为 `ready` 时的 `upload` 的内容对接原有标定。可用 [浏览器](https://bba-api.reflectstars.dev/api/v1/upload) 或 [命令行](upload.py) 验证。Android 参考 [ResumableUpload.kt](ResumableUpload.kt)。
+
+**用户上传比赛**请优先接入[个人预判、自动换边与比赛基线](personal-training.md)。[浏览器联调入口](https://bba-api.reflectstars.dev/api/v1/practice/play?mine=1) 默认选择已完成的个人比赛。标定、任务、报告接口保持兼容。
 
 0.9.3+ 新增[真实预判、选手换边及比赛基线](practice.md)。可以先用手机访问[在线练习](https://bba-api.reflectstars.dev/api/v1/practice/play)。登录后先看两段、再作答解锁第三拍。普通报告单独读取 `GET analyses/{id}/identity`，切勿从近远端直接推断选手身份。
 
@@ -14,7 +16,7 @@ Test 地址为 `https://bba-api.reflectstars.dev/api/v1/`。末尾斜杠参与�
 .\gradlew.bat :app:assembleDebug "-PbbaTestApiUrl=https://bba-api.reflectstars.dev/api/v1/"
 ```
 
-从电脑访问[健康检查](https://bba-api.reflectstars.dev/api/v1/health)。当前每个文件上限 90 MiB，会话 24 小时，视频及报告按 30 天策略清理。自助注册关闭，账号由团队私发。健康检查反映 API 存活。GPU 和教练推理通过下文的真实任务及问答验证。
+从电脑访问[健康检查](https://bba-api.reflectstars.dev/api/v1/health)。公网分片上限 10 GiB，旧版整包上限 90 MiB，会话 24 小时，视频及报告按 30 天策略清理。自助注册关闭，账号由团队私发。健康检查反映 API 存活。GPU 和教练推理通过下文的真实任务及问答验证。
 
 在 Python 3.10 及以上版本执行 `python -X utf8 check_api.py 账号A 任务A 账号B 任务B`，按提示输入密码。脚本不依赖第三方包，检查两个账号的访问隔离、媒体分段读取、回合质量、图表、双向跳转、教练问答和令牌撤销。选用两条各自账号有权查看、成片与报告齐全的成功任务。若示例过期，从 `GET /analyses` 重新获取或新建任务。
 

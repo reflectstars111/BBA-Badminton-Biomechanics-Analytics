@@ -135,3 +135,76 @@ def test_wrong_whole_hash(setup):
     result = c.get(path).json()
     assert result["state"] == "failed" and result["error_code"] == "FILE_HASH"
     assert result["upload"] is None and not result["verified_sha256"]
+
+
+def test_pending_capacity_and_owner_isolation(setup):
+    c, store, meta, path, _ = setup
+    assert [x["transfer_id"] for x in c.get(URL).json()] == [path.split("/")[-1]]
+    assert c.get(URL, headers=B).json() == []
+    assert (
+        c.post(URL, json=meta, headers=B).json()["transfer_id"] != path.split("/")[-1]
+    )
+    for i in range(3):
+        assert c.post(URL, json={**meta, "sha256": sha(bytes([i]))}).status_code == 200
+    extra = {**meta, "sha256": sha(b"five")}
+    blocked = c.post(URL, json=extra)
+    assert blocked.status_code == 429 and not blocked.json()["error"]["retryable"]
+    # Still resumable at the cap. Expired sessions release their slots without a worker sweep.
+    assert c.post(URL, json=meta).status_code == 200
+    with store.connect(True) as db:
+        db.execute("UPDATE transfers SET updated=0 WHERE id=?", (path.split("/")[-1],))
+    assert len(c.get(URL).json()) == 3
+    assert c.post(URL, json=extra).is_success
+    assert c.get(path).status_code == 404
+
+
+def test_worker_restart_and_retry(setup, monkeypatch):
+    c, store, meta, path, buf = setup
+    send(c, path, 1, b"tail")
+    send(c, path, 0, buf[:-4])
+    request = c.build_request("POST", path + "/complete")
+    request.headers.pop("content-length", None)
+    assert c.send(request).status_code == 202
+    with store.connect(True) as db:
+        db.execute("UPDATE transfers SET state='processing'")
+    assert c.delete(path).status_code == 409
+    transfers.recover(store)
+    assert c.get(path).json()["state"] == "queued"
+
+    def fail(*args):
+        raise OSError("temporary failure")
+
+    with monkeypatch.context() as m:
+        m.setattr(transfers.media, "normalize", fail)
+        for expected in ("queued", "queued", "failed"):
+            assert transfers.process_next(store)
+            assert c.get(path).json()["state"] == expected
+        assert not transfers.process_next(store)
+    s = c.post(path + "/complete", json={}).json()
+    assert s["received"] == [0, 1] and s["state"] == "queued"
+    assert transfers.process_next(store)
+    assert c.get(URL).json() == []
+    assert c.get(path).json()["verified_sha256"] == meta["sha256"]
+
+
+def test_ui_and_length_contract(setup):
+    c, _, _, path, _ = setup
+    page = c.get("/api/v1/upload")
+    assert (
+        "上传" in page.text
+        and "frame-ancestors 'none'" in page.headers["content-security-policy"]
+    )
+    for asset in ("sha256.js", "upload.js"):
+        script = c.get("/api/v1/transfer-assets/" + asset)
+        assert script.is_success and "javascript" in script.headers["content-type"]
+    limits = c.get("/api/v1/health").json()
+    assert limits["max_resumable_bytes"] == 10 * 1024**3
+    assert limits["chunk_bytes"] == transfers.CHUNK
+    assert (
+        send(c, path, 1, b"tail", {"Content-Type": "multipart/form-data"}).status_code
+        == 415
+    )
+    assert (
+        send(c, path, 1, b"tail", {"Transfer-Encoding": "chunked"}).status_code == 411
+    )
+    assert send(c, path, 1, b"tail", {"X-Part-SHA256": "bad"}).status_code == 422

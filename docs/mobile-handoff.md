@@ -1,6 +1,6 @@
 # BBA 羽毛球复盘 App 前端交付说明
 
-2026 年 12 月 17 日更新。真实后端已在 [功能分支](https://github.com/reflectstars111/BBA-Badminton-Biomechanics-Analytics/tree/feature/tactical-agent) 实现。请按 [服务启动与联调说明](mobile/README.md) 和 [OpenAPI v1](mobile/openapi.json) 接入，初版 Word 与模拟器保留用于需求讨论和离线开发。
+2026 年 12 月 21 日更新。公网视频请接入[分片续传](mobile/resumable-upload.md)，可先通过[浏览器上传](https://bba-api.reflectstars.dev/api/v1/upload)验证。真实后端已在 [功能分支](https://github.com/reflectstars111/BBA-Badminton-Biomechanics-Analytics/tree/feature/tactical-agent) 实现。请按 [服务启动与联调说明](mobile/README.md) 和 [OpenAPI v1](mobile/openapi.json) 接入，初版 Word 与模拟器保留用于需求讨论和离线开发。
 
 **首版目标**　球员用手机选一段单打录像，确认球场后提交。离开 App 再回来，能找到同一份报告。点开“吊球后为什么转为被动？”，播放器定位到本方起手、对方接球、本方第三拍，用户能看懂下一次练什么。
 
@@ -74,11 +74,12 @@
 
 ## 4　移动接口与字段约定
 
-路径相对 /api/v1。前端将基址分为模拟、测试、正式三套。生产使用 HTTPS，每次业务请求由服务端校验身份与资源归属。上传用 multipart，其余业务请求及响应用 UTF-8 JSON，媒体单独按需加载。
+路径相对 /api/v1。前端将基址分为模拟、测试、正式三套。生产使用 HTTPS，每次业务请求由服务端校验身份与资源归属。分片 PUT 使用定长二进制，兼容上传用 multipart，其余业务请求及响应用 UTF-8 JSON，媒体单独按需加载。
 
 | 方法与相对路径 | 输入和成功结果 |
 | --- | --- |
-| POST /uploads | file 文件，201 返回 upload_id、尺寸、时长、fps、帧数。超限返回 413，格式不支持返回 415。 |
+| POST /transfers，PUT /transfers/{key}/parts/{index}，POST /transfers/{key}/complete，GET /transfers/{key} | 按文件摘要建会话，按已确认片号恢复，后台校验与转码，ready 后取 upload.upload_id。GET /transfers 列出未完成上传，DELETE /transfers/{key} 丢弃未处理分片。 |
+| POST /uploads | 旧接口，file 文件，201 返回 upload_id、尺寸、时长、fps、帧数。超限返回 413，格式不支持返回 415。 |
 | GET /uploads/{id}/preview | 可传 input_kind、view_kind 与 frame。返回 preview_id、代表帧、媒体地址、建议角点与拍摄提示。 |
 | POST /analyses | 发送样例 create 对象。reference_points 映射到 manual_reference_points。202 返回任务 ID 和 queued。 |
 | GET /analyses 或 /analyses/{id} | 列表按 cursor 翻页，返回 items 和 next_cursor。详情含 status、stage、progress_pct、eta_s、reason、report_ready。 |

@@ -50,7 +50,7 @@ bba-mobile = "badminton_data_process.mobile.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"badminton_data_process.mobile" = ["practice.html", "identity.json"]
+"badminton_data_process.mobile" = ["practice.html", "identity.json", "upload.html", "upload.js", "hash-wasm.sha256.min.js", "hash-wasm.LICENSE"]
 "badminton_data_process.webui" = ["trajectory_viewer.html", "next_shot.html", "paired_views.js"]
 "badminton_data_process._vendor.wfbarnet" = ["LICENSE", "NOTICE", "court/courtkeynet_model/LICENSE"]
 

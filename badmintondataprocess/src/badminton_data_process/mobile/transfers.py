@@ -11,10 +11,10 @@ from typing import Literal
 
 from fastapi import Depends, Header, Request
 from fastapi import Path as PathParam
+from fastapi.responses import FileResponse
 from filelock import FileLock
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
-from starlette.requests import ClientDisconnect
 
 from . import identity, media, schemas
 from .store import Problem, dump, missing, uid
@@ -142,6 +142,12 @@ def start(store, user, data):
                 discard(store, db, existing["id"])
             else:
                 return status(db, existing)
+        stale = db.execute(
+            "SELECT id FROM transfers WHERE owner=? AND state IN ('receiving','failed') AND updated<=?",
+            (user, now - TTL),
+        ).fetchall()
+        for row in stale:
+            discard(store, db, row["id"])
         if (
             db.execute(
                 "SELECT count(*) FROM transfers WHERE owner=? AND state!='ready'",
@@ -149,7 +155,7 @@ def start(store, user, data):
             ).fetchone()[0]
             >= 4
         ):
-            raise Problem(429, "TRANSFER_LIMIT", "请先完成或取消已有上传。", True)
+            raise Problem(429, "TRANSFER_LIMIT", "请先完成或取消已有上传。")
         reserved = db.execute(
             "SELECT coalesce(sum(size),0) FROM transfers WHERE state!='ready'"
         ).fetchone()[0]
@@ -229,6 +235,45 @@ def complete(store, user, key):
 def mount(api, store, owner):
     auth = Depends(owner)
 
+    assets = Path(__file__).parent
+
+    @api.get("/upload", include_in_schema=False)
+    def upload_page():
+        return FileResponse(
+            assets / "upload.html",
+            media_type="text/html",
+            headers={
+                "Content-Security-Policy": (
+                    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
+                    "style-src 'unsafe-inline'; connect-src 'self'; img-src blob:; "
+                    "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+                ),
+                "Referrer-Policy": "no-referrer",
+            },
+        )
+
+    @api.get("/transfer-assets/upload.js", include_in_schema=False)
+    def upload_script():
+        return FileResponse(assets / "upload.js", media_type="application/javascript")
+
+    @api.get("/transfer-assets/sha256.js", include_in_schema=False)
+    def digest_script():
+        # Vendored hash-wasm 4.13.0, MIT. Keep the license with the distribution.
+        return FileResponse(
+            assets / "hash-wasm.sha256.min.js", media_type="application/javascript"
+        )
+
+    @api.get("/transfers", response_model=list[Transfer])
+    def pending_transfers(user=auth):
+        with store.connect() as db:
+            db.execute("BEGIN")
+            rows = db.execute(
+                """SELECT * FROM transfers WHERE owner=? AND state!='ready'
+                AND (state IN ('queued','processing') OR updated>?) ORDER BY updated DESC""",
+                (user, int(time()) - TTL),
+            ).fetchall()
+            return [status(db, row) for row in rows]
+
     @api.post("/transfers", response_model=Transfer)
     def begin_transfer(body: StartTransfer, user=auth):
         return start(store, user, body)
@@ -236,6 +281,7 @@ def mount(api, store, owner):
     @api.get("/transfers/{key}", response_model=Transfer)
     def transfer_status(key: str, user=auth):
         with store.connect() as db:
+            db.execute("BEGIN")
             return status(db, lookup(db, key, user))
 
     @api.put(
@@ -259,8 +305,11 @@ def mount(api, store, owner):
         x_part_sha256: str = Header(pattern=SHA),
         user=auth,
     ):
-        with store.connect() as db:
-            size = part_size(lookup(db, key, user), index)
+        def expected_length():
+            with store.connect() as db:
+                return part_size(lookup(db, key, user), index)
+
+        size = await run_in_threadpool(expected_length)
         if (
             request.headers.get("content-type", "").split(";")[0].strip().lower()
             != "application/octet-stream"
@@ -268,12 +317,7 @@ def mount(api, store, owner):
             raise Problem(415, "BINARY_REQUIRED", "分片应为 application/octet-stream。")
         if int(request.headers["content-length"]) != size:
             raise Problem(422, "PART_LENGTH", "分片长度错误。")
-        try:
-            raw = await request.body()
-        except ClientDisconnect as exc:
-            raise Problem(
-                408, "UPLOAD_INTERRUPTED", "上传连接中断，请重试该分片。", True
-            ) from exc
+        raw = await request.body()
         return await run_in_threadpool(
             persist, store, user, key, index, x_part_sha256, raw
         )
@@ -380,10 +424,14 @@ def process_next(store):
     return True
 
 
+def recover(store):
+    with store.connect(True) as db:
+        db.execute("UPDATE transfers SET state='queued' WHERE state='processing'")
+
+
 def work(store):
     with FileLock(str(store.home / "transfer.lock"), timeout=0):
-        with store.connect(True) as db:
-            db.execute("UPDATE transfers SET state='queued' WHERE state='processing'")
+        recover(store)
         sweep = 0
         while True:
             if time() >= sweep:

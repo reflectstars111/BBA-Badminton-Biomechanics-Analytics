@@ -1,16 +1,20 @@
 """Normalize to one seekable timeline. Only registered objects leave storage."""
 
 import json
-from pathlib import Path
 import shutil
 import subprocess
+from pathlib import Path
 from time import time
 
 import cv2
 from imageio_ffmpeg import get_ffmpeg_exe
 
 from ..webui.coach_media import capture_check, metadata
-from ..webui.court_annotation import apply_manual_annotation, format_reference_points, preview_with_index
+from ..webui.court_annotation import (
+    apply_manual_annotation,
+    format_reference_points,
+    preview_with_index,
+)
 from . import identity
 from .store import Problem, dump, owned, uid
 
@@ -20,6 +24,8 @@ MAX_SECONDS = 3 * 3600
 
 def normalize(src, target, fmt):
     # Explicit demuxer prevents playlist/network inputs. Strip non-media tracks and metadata.
+    # Large match videos are encoded by the separate, single-consumer upload worker.
+    large = src.stat().st_size > 90 * 1024**2
     cmd = [
         get_ffmpeg_exe(),
         "-nostdin",
@@ -55,7 +61,7 @@ def normalize(src, target, fmt):
         "-crf",
         "17",
         "-threads",
-        "3",
+        "8" if large else "3",
         "-preset",
         "veryfast",
         "-pix_fmt",
@@ -68,7 +74,7 @@ def normalize(src, target, fmt):
     ]
     try:
         subprocess.run(
-            cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3600
+            cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=MAX_SECONDS if large else 3600
         )
         hz, n = metadata(target)
         cap = cv2.VideoCapture(str(target))

@@ -1,9 +1,9 @@
 """Version 1 mobile HTTP boundary. Never serve a directory or an arbitrary report."""
 
-from contextlib import contextmanager
 import json
 import logging
 import re
+from contextlib import contextmanager
 from threading import BoundedSemaphore
 from time import time
 from typing import Annotated, Literal
@@ -16,8 +16,19 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException
+from starlette.requests import ClientDisconnect
 
-from . import identity, media, metadata, practice, reports, schemas, training, transfers, worker
+from . import (
+    identity,
+    media,
+    metadata,
+    practice,
+    reports,
+    schemas,
+    training,
+    transfers,
+    worker,
+)
 from .store import Problem, Store, digest, dump, missing, owned, uid
 
 Kind = Literal["uncut", "clipped"]
@@ -132,7 +143,10 @@ def create_app(store=None):
         request.state.request_id = uid("req")
         if (
             request.method == "POST"
-            and request.url.path == "/api/v1/auth/logout"
+            and (
+                request.url.path == "/api/v1/auth/logout"
+                or re.fullmatch(r"/api/v1/transfers/[^/]+/complete", request.url.path)
+            )
             and "content-length" not in request.headers
         ):
             # A reverse proxy may omit Content-Length: 0 or reframe the empty POST.
@@ -143,7 +157,7 @@ def create_app(store=None):
             limit = (
                 store.max_bytes + 65536 if request.url.path.rstrip("/") == "/api/v1/uploads" else 65536
             )
-            if request.method == "PUT" and re.fullmatch(r"/api/v1/transfers/[^/]+/parts/[^/]+/?",request.url.path):
+            if request.method == "PUT" and re.fullmatch(r"/api/v1/transfers/[^/]+/parts/[^/]+/?", request.url.path):
                 limit = transfers.CHUNK
             length = request.headers.get("content-length", "")
             if not length.isdecimal() or len(length) > 18 or "transfer-encoding" in request.headers:
@@ -168,6 +182,10 @@ def create_app(store=None):
     @app.exception_handler(HTTPException)
     async def http_error(request, exc):
         return error(request, Problem(exc.status_code, "HTTP_ERROR", "请求格式或路径无效。"))
+
+    @app.exception_handler(ClientDisconnect)
+    async def disconnected(request, exc):
+        return error(request, Problem(408, "UPLOAD_INTERRUPTED", "连接中断，请重试。", True))
 
     @app.exception_handler(Exception)
     async def unexpected(request, exc):

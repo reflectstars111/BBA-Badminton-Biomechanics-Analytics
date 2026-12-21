@@ -90,7 +90,7 @@ async function call(signal, path, method = "GET", body, hash, image = false) {
     const req = new AbortController();
     const cancel = () => req.abort();
     signal.addEventListener("abort", cancel, {once: true});
-    const timer = setTimeout(cancel, hash ? 165000 : 30000);
+    const timer = setTimeout(cancel, hash || image ? 165000 : 30000);
     let backoff = 0, reason = "网络连接中断";
     try {
       const response = await fetch("/api/v1" + path, {

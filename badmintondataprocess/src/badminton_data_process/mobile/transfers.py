@@ -250,7 +250,7 @@ def mount(api, store, owner):
             headers={
                 "Content-Security-Policy": (
                     "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
-                    "style-src 'unsafe-inline'; connect-src 'self'; img-src blob:; "
+                    "style-src 'unsafe-inline'; connect-src 'self'; img-src blob:; media-src blob:; "
                     "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
                 ),
                 "Referrer-Policy": "no-referrer",

@@ -136,9 +136,35 @@ def ingest(store, owner, file):
         raise
 
 
-def preview(store, owner, upload, kind, view, frame):
+def preview(store, owner, upload, kind, view, frame, image_format="png"):
+    result = _preview(store, owner, upload, kind, view, frame)
+    if image_format != "jpeg":
+        return result
+    # Keep the original PNG as the canonical image for validating manual annotations.
+    name = result["preview_id"] + ".jpg"
+    with store.connect(True) as db:
+        owned(db, "previews", result["preview_id"], owner)
+        cached = db.execute("SELECT id FROM media WHERE owner=? AND upload=? AND path=?",
+                            (owner, upload, name)).fetchone()
+        if cached:
+            url = "/api/v1/media/" + cached[0]
+        else:
+            directory = store.folder(upload)
+            bgr = cv2.imread(str(directory / (result["preview_id"] + ".png")))
+            if bgr is None or not cv2.imwrite(str(directory / name), bgr, [cv2.IMWRITE_JPEG_QUALITY, 84]):
+                raise Problem(422, "PREVIEW_FAILED", "生成标定预览失败。")
+            url = store.register_media(db, owner, upload, directory / name, "image/jpeg")
+    return {**result, "image_url": url}
+
+
+def _preview(store, owner, upload, kind, view, frame):
     with store.connect() as db:
         info = json.loads(owned(db, "uploads", upload, owner)["info"])
+        for saved in db.execute("SELECT frame, info FROM previews WHERE upload=? AND owner=? AND kind=? AND view=?",
+                                (upload, owner, kind, view)):
+            previous = json.loads(saved["info"])
+            if saved["frame"] == frame or (frame is None and previous.get("auto_selected")):
+                return previous
     if frame is not None and frame >= info["frame_count"]:
         raise Problem(422, "BAD_FRAME", "预览帧超出视频范围。")
     folder = store.folder(upload)
@@ -157,7 +183,11 @@ def preview(store, owner, upload, kind, view, frame):
             (upload, kind, view, index),
         ).fetchone()
         if old:
-            return json.loads(old["info"])
+            existing = json.loads(old["info"])
+            if frame is None:
+                existing["auto_selected"] = True
+                db.execute("UPDATE previews SET info=? WHERE id=?", (dump(existing), existing["preview_id"]))
+            return existing
         if db.execute("SELECT count(*) FROM previews WHERE upload=?", (upload,)).fetchone()[0] >= 32:
             raise Problem(409, "PREVIEW_LIMIT", "请复用已有代表帧。")
         if not cv2.imwrite(str(image), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)):
@@ -165,6 +195,7 @@ def preview(store, owner, upload, kind, view, frame):
         url = store.register_media(db, owner, upload, image, "image/png")
         result = dict(
             preview_id=key,
+            auto_selected=frame is None,
             upload_id=upload,
             input_kind=kind,
             view_kind=view,

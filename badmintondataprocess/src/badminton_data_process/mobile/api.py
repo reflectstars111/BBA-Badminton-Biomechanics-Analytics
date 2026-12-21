@@ -284,10 +284,11 @@ def create_app(store=None):
         input_kind: Kind = "clipped",
         view_kind: View = "overhead",
         frame: int | None = Query(None, ge=0),
+        image_format: Literal["png", "jpeg"] = "png",
         user=Depends(owner),
     ):
         with slot(decoders):
-            return media.preview(store, user, id, input_kind, view_kind, frame)
+            return media.preview(store, user, id, input_kind, view_kind, frame, image_format)
 
     @api.delete("/uploads/{id}", status_code=204)
     def remove(id: str, user=Depends(owner)):
@@ -404,7 +405,7 @@ def create_app(store=None):
         "/media/{id}",
         response_class=FileResponse,
         responses={
-            200: {"content": {"video/mp4": {}, "image/png": {}}},
+            200: {"content": {"video/mp4": {}, "image/png": {}, "image/jpeg": {}}},
             206: {"description": "Single byte range"},
             416: {"description": "Invalid byte range"},
         },

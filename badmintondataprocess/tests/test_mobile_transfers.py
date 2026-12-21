@@ -274,3 +274,40 @@ def test_optional_acceleration_and_forwarding(setup, monkeypatch):
             assert revoked["status"] == 401
 
     asyncio.run(verify())
+
+
+def test_lossless_validation_and_lightweight_preview(setup, monkeypatch):
+    import cv2
+    import numpy as np
+
+    c, store, _meta, path, buf = setup
+    send(c, path, 0, buf[:-4])
+    send(c, path, 1, b"tail")
+    c.post(path + "/complete", json={})
+    assert transfers.process_next(store)
+    uid = c.get(path).json()["upload"]["upload_id"]
+    ep = "/api/v1/uploads/" + uid + "/preview"
+    rgb = np.full((720, 1280, 3), 120, dtype=np.uint8)
+    calls = []
+
+    def pick(src, view, frame):
+        calls.append(frame)
+        return None, rgb, None, None, 20 if frame is None else frame
+
+    monkeypatch.setattr(transfers.media, "preview_with_index", pick)
+    monkeypatch.setattr(transfers.media, "capture_check", lambda *_: "ok")
+    a = c.get(ep + "?frame=10").json()
+    b = c.get(ep + "?image_format=jpeg").json()
+    raw = c.get(ep).json()
+    assert a["preview_id"] != b["preview_id"] == raw["preview_id"]
+    assert b["frame"] == 20
+    assert c.get(ep + "?frame=20&image_format=jpeg").json() == b
+    assert calls == [10, None]
+    jpg = c.get(b["image_url"])
+    png = c.get(raw["image_url"])
+    assert jpg.headers["content-type"] == "image/jpeg"
+    assert png.content.startswith(b"\x89PNG")
+    assert cv2.imdecode(np.frombuffer(jpg.content, np.uint8), 1).shape == rgb.shape
+    assert c.get(b["image_url"], headers=B).status_code == 404
+    assert c.get(ep + "?image_format=jpeg", headers=B).status_code == 404
+    assert c.get(ep + "?image_format=other").status_code == 422

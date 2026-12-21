@@ -1,5 +1,7 @@
 # BBA 手机端服务 v1
 
+**上传后标定**支持[原画重封装和双卡硬件转码](video-preparation.md)。返回 ready 即可进入标定。
+
 **公网视频上传**支持自动选择 12 路加速和 3 路标准通道，部署见 [上传连接进程与边缘网关](edge/README.md)。优先使用 [分片上传与断点续传](resumable-upload.md) · [浏览器上传](https://bba-api.reflectstars.dev/api/v1/upload) · [Kotlin 示例](ResumableUpload.kt) · [Python 客户端](upload.py)
 
 [用户上传视频的选手关联、换边、预判及基线](personal-training.md) · [直接体验](https://bba-api.reflectstars.dev/api/v1/practice/play?mine=1)
@@ -76,7 +78,7 @@ queued、running 继续轮询。success、partial 显示可用报告。双端观
 
 ### 时间与统计
 
-- 播放时钟以服务器返回的转码录像为准。片段范围使用左闭右开原片帧区间。拍次 frame 和 time_ms 相对回合起点，定位到 media_url 的毫秒数是 source_start_ms + time_ms。不能把原片时间应用到剪去非比赛画面的分析成片。
+- 播放时钟以服务器返回的标准化录像为准。片段范围使用左闭右开原片帧区间。拍次 frame 和 time_ms 相对回合起点，定位到 media_url 的毫秒数是 source_start_ms + time_ms。不能把原片时间应用到剪去非比赛画面的分析成片。
 - near 和 far 表示场地角色。scope 可为 dual_side、near_only、far_only 或 unavailable。未确认换边时不要归并成固定选手。不可用指标保留 null 和原因。画面速度单位为 px/s，球员地面速度为 m/s，离拍 km/h 为实验估计。
 - 已人工核实的球种计入 confirmed，自动候选和未知分别按球种或空标签计入 pending。initiative 为连续三拍窗口统计，按端拆分见 initiative_by_side，允许重叠，不等于得分。coach_cards 对应训练建议和可定位证据。
 - 复核动作 confirm、add 发送 revision、rally_id、frame、side、stroke，球种不确定可选“无法判定”。exclude 排除现有候选。pressure 修改本拍之后的主动权，取值为“未标注、近端主动、均势、远端主动、无法判断”之一。撤销用 `{"op":"undo","revision":2}`。成功后版本递增，刷新所有相关视图。不会覆盖原始模型报告。

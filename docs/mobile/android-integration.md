@@ -1,5 +1,7 @@
 # Android 真实联调指南
 
+**上传完成后立即跟进 [视频准备与标定](video-preparation.md)**。complete 后前 5 次每隔 1 秒查询状态，之后间隔 5 秒。ready 时立即取 upload.upload_id 请求标定预览。兼容视频会保留原视频流，界面统一显示“正在准备视频”。
+
 **公网加速已上线**。建会话和查询进度时解析 `edge_permit` 与 `parallelism`。有凭据时使用 [加速 PUT](edge/openapi.json)，最多 12 路，并为 OkHttp 配置足够的单主机并发数。无凭据或加速失败时保留相同片号，降到 3 路标准 PUT。不要仅把原 URL 的并发数调高。
 
 **先接入 [大文件分片上传](resumable-upload.md)**。公网视频走 `transfers`，以 状态为 `ready` 时的 `upload` 的内容对接原有标定。可用 [浏览器](https://bba-api.reflectstars.dev/api/v1/upload) 或 [命令行](upload.py) 验证。Android 参考 [ResumableUpload.kt](ResumableUpload.kt)。
@@ -51,7 +53,7 @@ Content-Type: application/json
 
 ## 两条时间轴
 
-原片指转码后的 `media_url`。成片指 `analysis_video_url`。事件原片毫秒数为 `rally.source_start_ms + event.time_ms`。仅在 `timeline.status=verified` 时启用联动。每个 `segments[]` 记录回合 ID 以及原片和成片的开始、结束帧及毫秒数，所有区间左闭右开。以源侧命中的区间为准，按区间比例换算后取整，最大值限制在目标终点前 1 ms。反向交换两个区间。无需用整场总时长推算。
+原片指服务器准备好的 `media_url`。成片指 `analysis_video_url`。事件原片毫秒数为 `rally.source_start_ms + event.time_ms`。仅在 `timeline.status=verified` 时启用联动。每个 `segments[]` 记录回合 ID 以及原片和成片的开始、结束帧及毫秒数，所有区间左闭右开。以源侧命中的区间为准，按区间比例换算后取整，最大值限制在目标终点前 1 ms。反向交换两个区间。无需用整场总时长推算。
 
 ```http
 GET /api/v1/analyses/{id}/seek?from_track=source&time_ms=5000

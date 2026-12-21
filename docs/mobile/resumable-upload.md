@@ -4,9 +4,11 @@
 
 公网基址为 `https://bba-api.reflectstars.dev/api/v1/`。下文路径相对此地址。新客户端优先为所有比赛视频使用 `transfers`。旧 `POST uploads` 仍支持小文件，整包请求遇到 502 后无法在原请求内续传。
 
+**上传后准备视频**采用[快速标定与双卡转码](video-preparation.md)。下文历史上传对比中的约 5 分钟后台处理属于上一版 CPU 转码，最新结果见该文档。
+
 ## 公网加速接入
 
-原有建会话、查进度、完成、转码和标定步骤保持不变。新版 [网页](https://bba-api.reflectstars.dev/api/v1/upload)、[Kotlin 示例](ResumableUpload.kt) 和 [Python 客户端](upload.py) 会根据服务端响应选择通道。
+原有建会话、查进度、完成、准备视频和标定步骤保持不变。新版 [网页](https://bba-api.reflectstars.dev/api/v1/upload)、[Kotlin 示例](ResumableUpload.kt) 和 [Python 客户端](upload.py) 会根据服务端响应选择通道。
 
 | 建会话或查询状态的响应 | 客户端选择 |
 | --- | --- |
@@ -19,7 +21,7 @@
 
 ## 怎样立即验证
 
-登录网页，选择 MP4、MOV、MKV 或 AVI，点击开始上传。在显示“已确认”后暂停，刷新页面，再用同一个账号选择原文件。服务端会返回已保存的片号。到达 100% 后进入校验和转码，完成后点击“查看标定预览”。网页不保存密码或令牌，切到后台可能暂停传输。恢复时始终查询服务端。
+登录网页，选择 MP4、MOV、MKV 或 AVI，点击开始上传。在显示“已确认”后暂停，刷新页面，再用同一个账号选择原文件。服务端会返回已保存的片号。到达 100% 后进入校验和视频准备，完成后点击“查看标定预览”。网页不保存密码或令牌，切到后台可能暂停传输。恢复时始终查询服务端。
 
 也可以在 Python 3.10+ 环境中从本目录运行下面的命令。密码通过终端交互输入。按 Ctrl+C 停止调度新片，正在发送的请求可能需要等待返回。再次运行同一命令续传。命令行使用本机已配置的系统代理设置，无需在代码中填写代理地址或账号。弱网下可将并发数降到 1 或 2。
 
@@ -33,7 +35,7 @@ python upload.py "D:\比赛\整场.mp4" 你的用户名 --workers 12
 1. 在 `AuthApi.kt` 的 `Health` 末尾增加可空字段 `@param:Json(name = "max_resumable_bytes") val maxResumableBytes: Long? = null` 和 `@param:Json(name = "chunk_bytes") val chunkBytes: Int? = null`。只在服务端提供分片能力且客户端已切换到分片调用时使用新上限。同步修改 `ImportScreen.kt` 的提示、选片校验及传入 `LocalVideo.kt` 的 cap。不要用旧 `max_upload_bytes` 拦截分片上传，也不要用新上限向旧接口发送整包。
 2. 将 [ResumableUpload.kt](ResumableUpload.kt) 放入 `app.bba.replay.data`。示例复用 `HttpContract.kt` 的 Retrofit、错误解析和 `WorkflowRepository.kt` 的 `UploadInfo`。在真实仓库中传入同一账号的 `connection.base`、`connection.api`。保留现有离线模拟路径。示例接收可随机读取的 File，可在账号私有目录流式缓存 ContentResolver 输入，复制前检查空间和大小。可寻址的持久授权 URI 也可用 FileChannel 按偏移读取，注意资源起始偏移。不要把整场读进内存。
 3. 按服务器、用户 ID、文件 SHA-256 和字节数隔离状态，保存原文件引用和 transfer_id。所有大小、累计字节和偏移量均用 Long。工作协程在 IO 线程回调，界面通过 Flow 接收。退后台可采用前台传输任务，网络恢复或进程重启后用同一账号重新调用 upload。切换账号先取消旧协程并隔离缓存。暂停保留分片，明确放弃后才调用 discard 并清理本地临时文件。
-4. 进度显示依次为“核对文件、上传中、排队、校验与转码、可标定”。最后一步拿到 UploadInfo 后复用现有 preview → analyses 流程。若后台已经提交 complete，可通过 status(id) 恢复，不必再次读取本地文件。未完成列表用 pending()，已完成且未保存 ID 时可重新选择原文件取回结果。
+4. 进度显示依次为“核对文件、上传中、排队、准备视频、可标定”。最后一步拿到 UploadInfo 后复用现有 preview → analyses 流程。若后台已经提交 complete，可通过 status(id) 恢复，不必再次读取本地文件。未完成列表用 pending()，已完成且未保存 ID 时可重新选择原文件取回结果。
 
 ```kotlin
 // 在创建该账号的 RealConnection 时一次性配置，给普通 API 留出并发空间。
@@ -69,7 +71,7 @@ GET  transfers/{transfer_id}            → state = queued / processing / ready
 GET  uploads/{upload.upload_id}/preview?input_kind=uncut&view_kind=overhead
 ```
 
-`Transfer` 字段及类型以 [OpenAPI](openapi.json) 为准。分片大小使用建会话响应的 chunk_bytes，片数为 parts。每片长度为 `min(chunk_bytes, size_bytes - index * chunk_bytes)`。加速通道并行不超过 12 路，标准通道不超过 3 路。相同内容重传返回 duplicate=true，客户端按片号去重累计，收到回执后核对 index 和 sha256。网络进度以 received_bytes 为准。queued、processing 每 5 秒查询一次。ready 的 verified_sha256 必须等于本地原始摘要，upload 是兼容旧接口的返回对象。转码后的媒体内容会变化，请勿拿其摘要与原视频比较。
+`Transfer` 字段及类型以 [OpenAPI](openapi.json) 为准。分片大小使用建会话响应的 chunk_bytes，片数为 parts。每片长度为 `min(chunk_bytes, size_bytes - index * chunk_bytes)`。加速通道并行不超过 12 路，标准通道不超过 3 路。相同内容重传返回 duplicate=true，客户端按片号去重累计，收到回执后核对 index 和 sha256。网络进度以 received_bytes 为准。queued、processing 前 5 次间隔 1 秒查询，随后每 5 秒查询，见到 ready 即可标定。ready 的 verified_sha256 必须等于本地原始摘要，upload 是兼容旧接口的返回对象。重新封装或转码后的文件字节可能变化，请勿拿其摘要与原视频比较。
 
 ## 失败和恢复
 
@@ -86,7 +88,7 @@ GET  uploads/{upload.upload_id}/preview?input_kind=uncut&view_kind=overhead
 
 ## 部署与排障
 
-服务端共用 SQLite、视频目录和账号。API 接收短请求。独立的 [upload-worker](bba-mobile-upload.service) 重新校验每片和整文件，用 FFmpeg 转为可定位的 H.264 MP4，登记媒体后清除分片。进程重启会重新领取 processing 记录。GPU 分析仍由原 worker 负责。部署时必须同时更新 API 与上传 worker。公网代理应允许 PUT、DELETE、Authorization、X-Part-SHA256 和 Content-Length。每个数据目录运行一个上传 worker。
+服务端共用 SQLite、视频目录和账号。API 接收短请求。独立的 [upload-worker](bba-mobile-upload.service) 重新校验每片和整文件，用 FFmpeg 重封装或转码为可定位的 H.264 MP4，登记媒体后清除分片。进程重启会重新领取 processing 记录。GPU 分析仍由原 worker 负责。部署时必须同时更新 API 与上传 worker。公网代理应允许 PUT、DELETE、Authorization、X-Part-SHA256 和 Content-Length。每个数据目录运行一个上传 worker。
 
 ```bash
 systemctl --user is-active bba-mobile-api bba-mobile-upload bba-mobile-worker bba-mobile-tunnel
@@ -95,7 +97,7 @@ journalctl --user -u bba-mobile-upload -u bba-mobile-tunnel --since "10 min ago"
 
 当公网发生 502，按时间对照隧道日志与 API 日志。分片防止已经确认的进度丢失，异步转码避免大视频在一次 HTTP 请求里等待处理。旧版 APK 仍需完成上述迁移才能使用续传。浏览器页面使用随包提供的 hash-wasm 4.13.0 SHA-256 模块，许可证见 [MIT](../../badmintondataprocess/src/badminton_data_process/mobile/hash-wasm.LICENSE)。
 
-## 整场实测对比
+## 整场上传实测对比（升级视频处理前）
 
 2026 年 12 月 21 日在同一台电脑和同一台 GPU 服务器上，通过公网 HTTPS 上传同一份 803,655,891 字节的比赛原片。两次从零开始，使用隔离账号，未复用已上传文件。上传计时从本地开始处理视频到收到 complete 的 queued 响应，后台转码另计。
 

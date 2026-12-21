@@ -310,12 +310,55 @@ $("go").onclick = () => run(async s => {
   await monitor(s, row, file);
 
 });
+// Only reuse the exact, already hashed local file when the server copied its CFR video track.
+async function localFrame(signal, p) {
+  const file = selected(), u = current.upload;
+  const video = document.createElement("video");
+  if (!file || u.preparation_method !== "remux" || !video.requestVideoFrameCallback ||
+      p.upload_id !== u.upload_id || p.width !== u.width || p.height !== u.height) return null;
+  const url = URL.createObjectURL(file);
+  let timer;
+  try {
+    return await new Promise(resolve => {
+      timer = setTimeout(() => resolve(null), 3000);
+      video.onerror = () => resolve(null);
+      video.onloadedmetadata = () => {
+        if (video.videoWidth !== p.width || video.videoHeight !== p.height) return resolve(null);
+        const capture = (_, info) => {
+          if (signal.aborted) return resolve(null);
+          if (Math.abs(info.mediaTime * u.fps - p.frame) > 0.05) {
+            video.requestVideoFrameCallback(capture);
+            return;
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = p.width;
+          canvas.height = p.height;
+          canvas.getContext("2d").drawImage(video, 0, 0);
+          canvas.toBlob(resolve, "image/png");
+        };
+        video.requestVideoFrameCallback(capture);
+        video.currentTime = (p.frame + 0.25) / u.fps;
+      };
+      video.muted = video.playsInline = true;
+      video.preload = "auto";
+      video.src = url;
+    });
+  } finally {
+    clearTimeout(timer);
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
 $("show").onclick = () => run(async s => {
-  const p = await call(s, "/uploads/" + current.upload.upload_id + "/preview?input_kind=uncut&view_kind=overhead");
+  const p = await call(s, "/uploads/" + current.upload.upload_id + "/preview?input_kind=uncut&view_kind=overhead&image_format=jpeg");
   if (!p.image_url.startsWith("/api/v1/media/")) throw new Error("预览地址无效。");
-  const image = await call(s, p.image_url.slice(7), "GET", null, null, true);
+  const local = await localFrame(s, p);
+  s.throwIfAborted();
+  const image = local || await call(s, p.image_url.slice(7), "GET", null, null, true);
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   $("preview").src = previewUrl = URL.createObjectURL(image);
   $("preview").hidden = false;
-  message("标定预览 · 第 " + p.frame + " 帧");
+  message("标定预览 · 第 " + p.frame + " 帧" + (local ? " · 本地原画" : ""));
 });

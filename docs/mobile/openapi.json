@@ -701,6 +701,20 @@
               ],
               "title": "Frame"
             }
+          },
+          {
+            "name": "image_format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "png",
+                "jpeg"
+              ],
+              "type": "string",
+              "default": "png",
+              "title": "Image Format"
+            }
           }
         ],
         "responses": {
@@ -2017,7 +2031,8 @@
             "description": "Successful Response",
             "content": {
               "video/mp4": {},
-              "image/png": {}
+              "image/png": {},
+              "image/jpeg": {}
             }
           },
           "401": {

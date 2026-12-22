@@ -235,6 +235,7 @@ internal fun ReportScreen(
         }, reviewPreview = previewReview, identity = identity,
         openPersonalPractice = if (personalRepository != null && !state.loading && !state.reviewing) {
             {
+                session.endLocationSampling()
                 session.pause()
                 saveBookmark(session.bookmark())
                 personalOpen = true
@@ -369,6 +370,13 @@ internal fun ReportPage(
                         }
                     }
 
+                    override fun seekEvidence(target: Long, context: LocationContext) {
+                        if (playback.canSeekSource(target)) {
+                            reveal()
+                            playback.seekEvidence(target, context)
+                        }
+                    }
+
                     override fun playSourceWindow(window: ReplayWindow) {
                         if (playback.canSeekSource(window.endMs)) {
                             reveal()
@@ -428,11 +436,21 @@ internal fun ReportPage(
                         ReplayPlayer(session, full,
                             previous?.takeIf(session::canSeekSource)?.let {
                                 { val now = session.currentSourcePosition()
-                                    timeline.lastOrNull { it.ms < now }?.ms?.let(session::seekSource); Unit }
+                                    timeline.lastOrNull { it.ms < now }?.let { event ->
+                                        session.seekReportedShot(event.ms) {
+                                            rallies.singleOrNull { it.id == event.rallyId }
+                                                .locationContext(event.shot, LocationOperation.PREVIOUS_SHOT, event.rallyId)
+                                        }
+                                    }; Unit }
                             },
                             next?.takeIf(session::canSeekSource)?.let {
                                 { val now = session.currentSourcePosition()
-                                    timeline.firstOrNull { it.ms > now }?.ms?.let(session::seekSource); Unit }
+                                    timeline.firstOrNull { it.ms > now }?.let { event ->
+                                        session.seekReportedShot(event.ms) {
+                                            rallies.singleOrNull { it.id == event.rallyId }
+                                                .locationContext(event.shot, LocationOperation.NEXT_SHOT, event.rallyId)
+                                        }
+                                    }; Unit }
                             },
                             surface = sharedSurface, fitAvailableHeight = bounded,
                             onCollapse = if (full || landscape) null else {
@@ -579,6 +597,33 @@ internal fun PlaybackDiagnosticsPanel(snapshot: () -> PlaybackDiagnosticsSnapsho
     }
     if (expanded) {
         value?.let { stats ->
+            Text("最近一次定位", style = MaterialTheme.typography.titleMedium)
+            val last = stats.recentLocations.firstOrNull()
+            if (last == null) Text("尚未主动定位", color = Muted)
+            else {
+                Text("#${last.sequence} · 媒体代次 ${last.mediaGeneration} · ${last.operationLabel()} · ${last.status.label}")
+                val identification = listOfNotNull(last.context.rallyId?.let { "回合 $it" }, last.context.shotLabel)
+                if (identification.isNotEmpty()) Text(identification.joinToString(" · "))
+                Text("服务端原片 fps · ${last.context.sourceFps ?: "未知"}")
+                Text("目标 T · ${diagnosticMs(last.targetMs)}    实际发送 · ${diagnosticMs(last.sentMs)}")
+                Text("播放器位置 C · ${diagnosticMs(last.positionMs)}    C−T · ${signedMs(last.positionDeltaMs)}")
+                Text("待渲染帧时间 F · ${decimalMs(last.candidateMs)}")
+                Text("候选帧时间差 F−T · ${signedDecimalMs(last.candidateDeltaMs)}")
+                Text("帧状态 · ${last.frameStatus.label}")
+                Text("就绪等待 · ${diagnosticMs(last.readyMs)}    实际显示帧 P · 未测")
+                Text("候选帧来自渲染前回调。实际屏幕呈现、触球参考及其误差留待逐帧人工核对。",
+                    color = Muted, style = MaterialTheme.typography.bodySmall)
+                if (stats.recentLocations.size > 1) {
+                    Text("本会话近期定位", style = MaterialTheme.typography.labelLarge)
+                    stats.recentLocations.drop(1).forEach { item ->
+                        Text("#${item.sequence} · ${item.operationLabel()} · ${item.status.label} · ${item.context.rallyId?.let { "回合 $it" } ?: "—"} ${item.context.shotLabel.orEmpty()} · fps ${item.context.sourceFps ?: "未知"}",
+                            style = MaterialTheme.typography.bodySmall)
+                        Text("T ${diagnosticMs(item.targetMs)} · C ${diagnosticMs(item.positionMs)} · F ${decimalMs(item.candidateMs)} · C−T ${signedMs(item.positionDeltaMs)} · F−T ${signedDecimalMs(item.candidateDeltaMs)} · 等待 ${diagnosticMs(item.readyMs)}",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                HorizontalDivider()
+            }
             Text("当前轨道首次出画 · ${stats.firstFrameMs?.let { "$it ms" } ?: "未测得"}")
             Text("会话累计缓冲 · ${stats.bufferCount} 次 / ${stats.bufferMs} ms")
             Text("会话视频掉帧 · ${stats.droppedFrames}")
@@ -590,13 +635,19 @@ internal fun PlaybackDiagnosticsPanel(snapshot: () -> PlaybackDiagnosticsSnapsho
                 PlaybackAudio.AVAILABLE -> "已选择音轨"
                 PlaybackAudio.UNAVAILABLE -> "音轨暂不可用"
             }}")
-            Text("最近定位就绪等待 · ${if (stats.seekPending) "尚未确认就绪" else stats.lastSeekReadyMs?.let { "$it ms" } ?: "未测得"}")
-            Text("首次出画从准备媒体开始计时。定位就绪取缓冲恢复或首帧事件。", color = Muted,
+            Text("最近常规定位回调等待 · ${if (stats.seekPending) "尚未确认就绪" else stats.lastSeekReadyMs?.let { "$it ms" } ?: "未测得"}")
+            Text("首次出画从准备媒体开始计时。常规回调等待与最近一次主动定位诊断分别统计。", color = Muted,
                 style = MaterialTheme.typography.bodySmall)
         } ?: Text("暂未取得播放诊断。", color = Muted)
         TextButton({ value = snapshot() }) { Text("刷新诊断") }
     }
 }
+
+private fun LocationSample.operationLabel() = "${if (track == VideoTrack.SOURCE) "原片" else "成片"} · ${context.operation.label}"
+private fun diagnosticMs(value: Long?) = value?.let { "$it ms" } ?: "未获取"
+private fun signedMs(value: Long?) = value?.let { if (it > 0) "+$it ms" else "$it ms" } ?: "未获取"
+private fun decimalMs(value: Double?) = value?.let { String.format(java.util.Locale.ROOT, "%.3f ms", it) } ?: "未获取"
+private fun signedDecimalMs(value: Double?) = value?.let { String.format(java.util.Locale.ROOT, "%+.3f ms", it) } ?: "未获取"
 
 @Composable
 internal fun MessageCard(text: String, action: String? = null, onAction: () -> Unit = {}) {

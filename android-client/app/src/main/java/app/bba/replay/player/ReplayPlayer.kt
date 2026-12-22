@@ -27,6 +27,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.DefaultDataSource
@@ -36,6 +37,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
@@ -119,14 +121,17 @@ internal interface ReplayControls {
     fun selectTrack(target: VideoTrack)
     fun selectTrackIndependently(target: VideoTrack) = selectTrack(target)
     fun seekSource(target: Long)
+    fun seekEvidence(target: Long, context: LocationContext) = seekSource(target)
     fun playSourceWindow(window: ReplayWindow)
     fun canSeekSource(target: Long): Boolean
     fun pause()
+    fun beginManualSeek() = pause()
     fun seekPaused(target: Long)
     fun togglePlayback()
     fun changeSpeed(value: Float)
 }
 
+@OptIn(UnstableApi::class)
 internal class ReplaySession(
     val player: ExoPlayer,
     sourceUrl: String,
@@ -188,6 +193,12 @@ internal class ReplaySession(
     private var lastExactSeek: Long? = null
     private var initialStartCheck: Long? = null
     private val diagnostics = if (BuildConfig.DEBUG) PlaybackDiagnostics(SystemClock::elapsedRealtime) else null
+    private var stopLocation: LocationContext? = null
+    private var capturePeriodUid: Any? = null
+    private var frameListenerAttached = false
+    private val frameListener = diagnostics?.let { stats ->
+        VideoFrameMetadataListener { presentationTimeUs, _, _, _ -> stats.locations.frame(presentationTimeUs) }
+    }
 
     private val analytics = diagnostics?.let { stats ->
         object : AnalyticsListener {
@@ -208,7 +219,11 @@ internal class ReplaySession(
             if (start != null && total >= 0 && player.playbackState != Player.STATE_IDLE) {
                 initialStartCheck = null
                 val bounded = boundedPlaybackPosition(start, total)
-                if (bounded != start && player.currentPosition != bounded) player.seekTo(bounded)
+                if (bounded != start && player.currentPosition != bounded) {
+                    val token = diagnostics?.locations?.retarget(track, bounded)
+                    player.seekTo(bounded)
+                    locationFence(token)
+                }
             }
             sync()
         }
@@ -240,12 +255,100 @@ internal class ReplaySession(
             hasPlaybackIntent = false
             buffering = false
             diagnostics?.interrupted()
+            clearFrameListener()
         }
     }
 
     fun attachDiagnostics() { analytics?.let(player::addAnalyticsListener) }
-    fun detachDiagnostics() { analytics?.let(player::removeAnalyticsListener) }
-    override fun diagnosticsSnapshot() = diagnostics?.snapshot(audio)
+    fun detachDiagnostics() {
+        endLocationSampling()
+        analytics?.let(player::removeAnalyticsListener)
+    }
+    override fun diagnosticsSnapshot(): PlaybackDiagnosticsSnapshot? {
+        observeLocation()
+        return diagnostics?.snapshot(audio)
+    }
+
+    private fun clearFrameListener() {
+        if (frameListenerAttached) {
+            frameListener?.let(player::clearVideoFrameMetadataListener)
+            frameListenerAttached = false
+        }
+        capturePeriodUid = null
+    }
+
+    fun endLocationSampling() {
+        diagnostics?.locations?.interrupt()
+        clearFrameListener()
+    }
+
+    // Renderer PTS is period-relative. Confirm a single, non-live, zero-offset period;
+    // reject timeline/period changes rather than guessing an offset to window position.
+    private fun currentWindow(): Timeline.Window? {
+        val timeline = player.currentTimeline
+        if (player.currentMediaItemIndex !in 0 until timeline.windowCount) return null
+        return timeline.getWindow(player.currentMediaItemIndex, Timeline.Window()).takeUnless { it.isPlaceholder }
+    }
+
+    private fun alignedPeriodUid(): Any? {
+        val timeline = player.currentTimeline
+        val window = currentWindow() ?: return null
+        val address = media.address(track)
+        if (timeline.windowCount != 1 || timeline.periodCount != 1 || player.isPlayingAd ||
+            window.isDynamic || window.isLive || window.positionInFirstPeriodUs != 0L ||
+            address == null || window.mediaItem.localConfiguration?.uri?.toString() != address ||
+            player.currentMediaItem?.localConfiguration?.uri?.toString() != address) return null
+        val period = timeline.getPeriod(0, Timeline.Period(), true)
+        return period.uid?.takeIf { period.positionInWindowUs == 0L }
+    }
+
+    private fun beginLocation(context: LocationContext, target: Long, sent: Long, sameTrack: Boolean,
+        overlapped: Boolean = false): LocationToken? {
+        val stats = diagnostics ?: return null
+        val evidence = context.operation in setOf(LocationOperation.PREVIOUS_SHOT, LocationOperation.NEXT_SHOT,
+            LocationOperation.RALLY_SHOT, LocationOperation.EVIDENCE_SHOT, LocationOperation.GROUP_END, LocationOperation.THREE_SHOT_END)
+        val period = if (sameTrack && evidence && !overlapped && track == VideoTrack.SOURCE &&
+            player.playbackState == Player.STATE_READY && player.currentPosition != sent)
+            alignedPeriodUid() else null
+        val token = stats.locations.start(track, context, target, sent, period != null,
+            when {
+                !sameTrack -> CandidateStatus.MEDIA_CHANGED
+                evidence && overlapped -> CandidateStatus.AMBIGUOUS
+                evidence && player.currentPosition == sent -> CandidateStatus.NOT_OBSERVED
+                evidence && period == null -> CandidateStatus.TIME_BASE_UNKNOWN
+                else -> CandidateStatus.NOT_REQUESTED
+            })
+        capturePeriodUid = period
+        if (period != null && !frameListenerAttached) {
+            frameListener?.let(player::setVideoFrameMetadataListener)
+            frameListenerAttached = true
+        }
+        return token
+    }
+
+    private fun locationFence(token: LocationToken?) {
+        val stats = diagnostics ?: return
+        if (token == null) return
+        // An immediate PlayerMessage is queued behind the seek/prepare command on the
+        // playback looper. Frames delivered before it cannot belong to this sample.
+        player.createMessage { _, _ -> stats.locations.playbackFence(token) }
+            .setLooper(player.playbackLooper).send()
+    }
+
+    private fun observeLocation() {
+        val locations = diagnostics?.locations ?: return
+        if (locations.hasPending) {
+            val window = currentWindow()
+            val address = media.address(track)
+            val matches = address != null && window?.mediaItem?.localConfiguration?.uri?.toString() == address &&
+                player.currentMediaItem?.localConfiguration?.uri?.toString() == address
+            val pausedReady = !failed && player.playbackState == Player.STATE_READY &&
+                !player.playWhenReady && !player.isPlaying && player.duration >= 0 && !player.isPlayingAd
+            locations.observe(track, pausedReady, player.currentPosition.takeIf { it >= 0 }, matches,
+                capturePeriodUid?.let { it == alignedPeriodUid() } == true)
+        }
+        if (!locations.capturingFrame) clearFrameListener()
+    }
 
     override fun toggleMute() {
         if (audio != PlaybackAudio.AVAILABLE || controlsLocked) return
@@ -253,7 +356,7 @@ internal class ReplaySession(
         player.volume = if (muted) 0f else 1f
     }
 
-    fun sync() {
+    fun sync(observeDiagnostics: Boolean = true) {
         if (failed) return
         duration = player.duration
         position = observedPosition()
@@ -261,6 +364,7 @@ internal class ReplaySession(
         buffering = player.playbackState == Player.STATE_BUFFERING
         isPlaying = player.isPlaying
         hasPlaybackIntent = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+        if (observeDiagnostics) observeLocation()
     }
 
     fun checkEvidenceStop() {
@@ -276,11 +380,11 @@ internal class ReplaySession(
                 confirmationElapsedMs = observationConfirmStarted?.let { SystemClock.elapsedRealtime() - it } ?: 0L)) {
                 ObservationStopAction.CANCEL -> pause()
                 ObservationStopAction.SEEK_UNCONFIRMED -> {
-                    seekPaused(end)
+                    seekPausedInternal(end, null)
                     observationNotice = "本次停点未确认，请重看前两拍"
                 }
                 ObservationStopAction.SEEK_AND_VERIFY -> {
-                    seekPaused(end)
+                    seekPausedInternal(end, null)
                     if (!failed) {
                         stopAt = end
                         observationComplete = complete
@@ -299,9 +403,13 @@ internal class ReplaySession(
             }
             return
         }
-        if (total > 0 && end >= total) pause()
+        val location = stopLocation
+        if (total > 0 && end >= total) {
+            location?.let { diagnostics?.locations?.unissued(track, it, end, LocationStatus.UNAVAILABLE) }
+            pause()
+        }
         else if (boundedPlaybackPosition(player.currentPosition, total) >= end ||
-            player.playbackState == Player.STATE_ENDED) seekPaused(end)
+            player.playbackState == Player.STATE_ENDED) seekPausedInternal(end, location)
     }
 
     private fun clearStop() {
@@ -309,6 +417,7 @@ internal class ReplaySession(
         observationComplete = null
         observationConfirmStarted = null
         observationNotice = null
+        stopLocation = null
     }
 
     override fun pause() {
@@ -317,17 +426,31 @@ internal class ReplaySession(
         sync()
     }
 
-    override fun seekPaused(target: Long) {
+    override fun beginManualSeek() {
+        endLocationSampling()
+        pause()
+    }
+
+    override fun seekPaused(target: Long) = seekPausedInternal(target,
+        if (diagnostics != null && beforePractice == null) LocationContext(LocationOperation.MANUAL) else null)
+
+    private fun seekPausedInternal(target: Long, context: LocationContext?) {
         if (failed || controlsLocked) return
+        val overlapped = diagnostics?.locations?.hasPending == true
+        endLocationSampling()
         initialStartCheck = null
         val bounded = boundedPlaybackPosition(target, player.duration)
         pause()
         if (lastExactSeek != bounded || player.currentPosition != bounded) {
             lastExactSeek = bounded
             diagnostics?.seekRequested()
+            val token = context?.let { beginLocation(it, target, bounded, sameTrack = true, overlapped = overlapped) }
             player.seekTo(bounded)
+            locationFence(token)
+        } else if (context != null) {
+            diagnostics?.locations?.unissued(track, context, target, LocationStatus.DEDUPLICATED)
         }
-        sync()
+        sync(observeDiagnostics = false)
     }
 
     fun prepareInitial() {
@@ -342,10 +465,16 @@ internal class ReplaySession(
         val at = observedPosition()
         when (val selection = trackSelection(timeline(), track, at)) {
             TrackSelection.Independent -> selectTrackIndependently(target)
-            TrackSelection.MissingMapping -> pendingTrackSwitch = target
+            TrackSelection.MissingMapping -> {
+                endLocationSampling()
+                if (diagnostics != null && beforePractice == null) diagnostics.locations.unissued(target, LocationContext(LocationOperation.MAPPING_GAP),
+                    null, LocationStatus.UNMAPPED)
+                pendingTrackSwitch = target
+            }
             is TrackSelection.Linked -> {
                 saveCurrentTrack(at)
-                selectMedia(target, selection.targetMs)
+                selectMedia(target, selection.targetMs,
+                    if (diagnostics != null && beforePractice == null) LocationContext(LocationOperation.LINKED_TRACK) else null)
             }
         }
     }
@@ -354,32 +483,41 @@ internal class ReplaySession(
         if (track == target || !canSelectTrack(target)) return
         dismissTrackSwitch()
         saveCurrentTrack()
-        selectMedia(target, if (target == VideoTrack.SOURCE) sourceBookmark else analysisBookmark)
+        selectMedia(target, if (target == VideoTrack.SOURCE) sourceBookmark else analysisBookmark,
+            if (diagnostics != null && beforePractice == null) LocationContext(LocationOperation.INDEPENDENT_TRACK) else null)
     }
 
-    override fun seekSource(target: Long) {
+    override fun seekSource(target: Long) = seekSourceInternal(target, null)
+
+    override fun seekEvidence(target: Long, context: LocationContext) =
+        seekSourceInternal(target, context.takeIf { diagnostics != null && beforePractice == null })
+
+    private fun seekSourceInternal(target: Long, context: LocationContext?) {
         if (!canSeekSource(target)) return
         dismissTrackSwitch()
-        if (track == VideoTrack.SOURCE) seekPaused(target) else {
+        if (track == VideoTrack.SOURCE) seekPausedInternal(target, context) else {
             saveCurrentTrack()
-            selectMedia(VideoTrack.SOURCE, target)
+            selectMedia(VideoTrack.SOURCE, target, context)
         }
     }
 
     override fun playSourceWindow(window: ReplayWindow) {
         if (!canSeekSource(window.endMs)) return
         if (window.shots.size == 1) {
-            seekSource(window.endMs)
+            seekReportedShot(window.endMs) { window.locationContext(0, LocationOperation.EVIDENCE_SHOT) }
             return
         }
         seekSource(window.preRollMs)
         stopAt = window.endMs
+        if (diagnostics != null && beforePractice == null) stopLocation = window.locationContext(window.shots.lastIndex,
+            if (window.shots.size == 3) LocationOperation.THREE_SHOT_END else LocationOperation.GROUP_END)
         lastExactSeek = null
         player.play()
         sync()
     }
 
     fun beginPractice() {
+        endLocationSampling()
         dismissTrackSwitch()
         pause()
         if (beforePractice == null) beforePractice = bookmark()
@@ -388,6 +526,7 @@ internal class ReplaySession(
     fun endPractice() {
         val saved = beforePractice ?: return
         beforePractice = null
+        endLocationSampling()
         pause()
         updateMedia(media, saved, retainPosition = true)
         if (failure == MediaFailure.TEMPORARY && track == saved.track) {
@@ -412,7 +551,7 @@ internal class ReplaySession(
         media.address(target)?.let { it !in blocked } == true
 
     fun lockControls(value: Boolean) {
-        if (value) { dismissTrackSwitch(); pause() }
+        if (value) { endLocationSampling(); dismissTrackSwitch(); pause() }
         controlsLocked = value
     }
 
@@ -429,9 +568,10 @@ internal class ReplaySession(
         if (track == VideoTrack.SOURCE) sourceBookmark = current else analysisBookmark = current
     }
 
-    private fun selectMedia(target: VideoTrack, start: Long) {
+    private fun selectMedia(target: VideoTrack, start: Long, context: LocationContext? = null) {
         dismissTrackSwitch()
         val url = requireNotNull(media.address(target))
+        endLocationSampling()
         pause()
         initialStartCheck = null
         track = target
@@ -443,9 +583,11 @@ internal class ReplaySession(
         failure = null
         buffering = true
         diagnostics?.beginTrack()
+        val token = context?.let { beginLocation(it, start, start, sameTrack = false) }
         player.setMediaItem(MediaItem.fromUri(url), start)
         initialStartCheck = start
         player.prepare()
+        locationFence(token)
         diagnostics?.state(player.playbackState)
     }
 
@@ -454,6 +596,7 @@ internal class ReplaySession(
         if (hasPlaybackIntent) {
             pause()
         } else {
+            endLocationSampling()
             if (player.playbackState == Player.STATE_ENDED) {
                 diagnostics?.seekRequested()
                 player.seekTo(0)
@@ -473,6 +616,7 @@ internal class ReplaySession(
     fun retry() {
         if (failure != MediaFailure.TEMPORARY || controlsLocked) return
         val at = position
+        endLocationSampling()
         failure = null
         pause()
         if (player.currentPosition != at) player.seekTo(boundedPlaybackPosition(at, player.duration))
@@ -484,6 +628,7 @@ internal class ReplaySession(
     fun updateMedia(next: MediaAddresses, saved: ReplayBookmark, retainPosition: Boolean,
         refreshedAddress: String? = null, pauseAfterUpdate: Boolean = true) {
         dismissTrackSwitch()
+        endLocationSampling()
         beforePractice = null
         if (refreshedAddress != null) refreshed[refreshedAddress] = true
         val previous = media
@@ -549,6 +694,7 @@ internal fun rememberReplaySession(
     DisposableEffect(session, owner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
+                session.endLocationSampling()
                 session.pause()
                 save(session.bookmark())
             }
@@ -713,7 +859,7 @@ private fun ReplayProgress(session: ReplayControls, duration: Long, onCollapse: 
                     value = drag ?: session.position.toFloat().coerceIn(0f, duration.toFloat()),
                     valueRange = 0f..duration.toFloat(),
                     onValueChange = {
-                        if (drag == null) session.pause()
+                        if (drag == null) session.beginManualSeek()
                         drag = it
                     },
                     onValueChangeFinished = {

@@ -38,4 +38,20 @@ class EvidenceResolverTest {
         val early = evidence.copy(events = listOf(evidence.events.first().copy(offsetMs = 1)))
         assertEquals(2000L, requireNotNull(resolveEvidence(early, rallies)).preRollMs)
     }
+
+    @Test fun diagnosticMetadataUsesExactRallyAndLastShotAcrossActualOrUnknownFps() {
+        val events = evidence.events.mapIndexed { i, shot -> shot.copy(frame = i.toLong() + 10) }
+        listOf(30.0, 50.0, 29.97, null).forEach { fps ->
+            val rally = Rally("003", 2000, 5000, fps = fps, events = events)
+            val window = requireNotNull(resolveEvidence(evidence.copy(rallyId = "003", events = events), listOf(rally)))
+            assertEquals(4400L, window.endMs)
+            assertEquals(2500L, window.preRollMs)
+            val final = window.locationContext(window.shots.lastIndex, LocationOperation.THREE_SHOT_END)
+            assertEquals("003", final.rallyId)
+            assertEquals(fps, final.sourceFps)
+            assertEquals("回合第 3 拍", final.shotLabel)
+            assertEquals("回合第 2 拍", rally.locationContext(events[1], LocationOperation.RALLY_SHOT).shotLabel)
+            assertNull(rally.exactShotNumber(events[1].copy(offsetMs = events[1].offsetMs + 1)))
+        }
+    }
 }

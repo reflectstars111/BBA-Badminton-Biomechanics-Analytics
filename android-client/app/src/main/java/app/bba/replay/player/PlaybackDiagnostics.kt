@@ -32,10 +32,12 @@ internal data class PlaybackDiagnosticsSnapshot(
     val audio: PlaybackAudio,
     val lastSeekReadyMs: Long?,
     val seekPending: Boolean,
+    val recentLocations: List<LocationSample> = emptyList(),
 )
 
 /** Event-driven counters. Only read by the Debug report information panel. */
 internal class PlaybackDiagnostics(private val now: () -> Long) {
+    val locations = LocationDiagnostics(now)
     private var preparedAt: Long? = null
     private var firstFrameMs: Long? = null
     private var bufferingAt: Long? = null
@@ -49,6 +51,7 @@ internal class PlaybackDiagnostics(private val now: () -> Long) {
     private var lastSeekReadyMs: Long? = null
 
     fun beginTrack() {
+        locations.beginMedia()
         finishBuffer()
         preparedAt = now()
         firstFrameMs = null
@@ -91,6 +94,7 @@ internal class PlaybackDiagnostics(private val now: () -> Long) {
     fun dropped(count: Int) { droppedFrames += count.toLong() }
 
     fun interrupted() {
+        locations.interrupt()
         finishBuffer()
         seekAt = null
     }
@@ -101,12 +105,14 @@ internal class PlaybackDiagnostics(private val now: () -> Long) {
     }
 
     private fun finishSeek() {
-        seekAt?.let { lastSeekReadyMs = now() - it }
+        seekAt?.let { if (now() - it < LOCATION_DIAGNOSTIC_TIMEOUT_MS) lastSeekReadyMs = now() - it }
         seekAt = null
     }
 
-    fun snapshot(audio: PlaybackAudio): PlaybackDiagnosticsSnapshot = PlaybackDiagnosticsSnapshot(
-        firstFrameMs, bufferCount, bufferedMs + (bufferingAt?.let { now() - it } ?: 0),
-        droppedFrames, codec, width, height, audio, lastSeekReadyMs, seekAt != null,
-    )
+    fun snapshot(audio: PlaybackAudio): PlaybackDiagnosticsSnapshot {
+        if (seekAt?.let { now() - it >= LOCATION_DIAGNOSTIC_TIMEOUT_MS } == true) seekAt = null
+        return PlaybackDiagnosticsSnapshot(firstFrameMs, bufferCount,
+            bufferedMs + (bufferingAt?.let { now() - it } ?: 0), droppedFrames, codec, width, height,
+            audio, lastSeekReadyMs, seekAt != null, locations.recent())
+    }
 }

@@ -142,7 +142,9 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
                                 }
                                 TextButton({
                                     browsing = false
-                                    if (session.canSeekSource(rally.startMs)) session.seekSource(rally.startMs)
+                                    if (session.canSeekSource(rally.startMs)) session.seekReportedShot(rally.startMs) {
+                                        LocationContext(LocationOperation.RALLY_START, rally.id, sourceFps = rally.fps)
+                                    }
                                     changeContext { it.copy(rallyId = rally.id) }
                                     scope.launch { list.animateScrollToItem(index + 1) }
                                 }, enabled = rally.endMs() != null,
@@ -184,11 +186,16 @@ internal fun RallyReview(report: ReplayReport, rallies: List<Rally>, session: Re
                                         session.canSeekSource(timed.ms), showPressure = showPressure,
                                         review = if (reviewAction != null && editable) {
                                             { changeContext { it.copy(rallyId = rally.id) }
-                                                if (session.canSeekSource(timed.ms)) session.seekSource(timed.ms)
+                                                if (session.canSeekSource(timed.ms)) session.seekReportedShot(timed.ms) {
+                                                    rally.locationContext(timed.shot, LocationOperation.RALLY_SHOT)
+                                                }
                                                 session.pause()
                                                 reviewAction(ReviewOp.CONFIRM, rally.id, frame) }
                                         } else null,
-                                        onSeek = { session.seekSource(timed.ms); changeContext { it.copy(rallyId = rally.id) } })
+                                        onSeek = {
+                                            session.seekReportedShot(timed.ms) { rally.locationContext(timed.shot, LocationOperation.RALLY_SHOT) }
+                                            changeContext { it.copy(rallyId = rally.id) }
+                                        })
                                 }
                                 RallyMotion(rally, report.availableSides(), selectedSide)
                             }
@@ -453,7 +460,9 @@ internal fun EvidenceCard(
         if (expanded) window.shots.forEachIndexed { number, (shot, time) ->
             val label = if (tactical) listOf("起手", "对手回应", "第三拍")[number]
                 else "第 ${number + 1} 拍"
-            ShotRow(label, shot, time, number == active, available, "shot-${number + 1}", showPressure) { session.seekSource(time) }
+            ShotRow(label, shot, time, number == active, available, "shot-${number + 1}", showPressure) {
+                session.seekReportedShot(time) { window.locationContext(number, LocationOperation.EVIDENCE_SHOT) }
+            }
         }
     }
 }

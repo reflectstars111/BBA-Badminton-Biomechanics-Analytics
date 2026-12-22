@@ -47,8 +47,8 @@ android {
         applicationId = "app.bba.replay"
         minSdk = 26
         targetSdk = 36
-        versionCode = 25
-        versionName = "0.9.7"
+        versionCode = 26
+        versionName = "0.9.8"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     fun endpoint(property: String): String {

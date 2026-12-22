@@ -309,7 +309,7 @@ internal fun TrainingScreen(
                                         style = MaterialTheme.typography.labelLarge, color = CourtGreen)
                                     Text("导入导出范围为当前训练者的全部训练目标。", color = Muted,
                                         style = MaterialTheme.typography.bodySmall)
-                                    Text("训练记录仅在本机保存。Web 端须先确认选手身份，选手名与训练昵称需完全一致，且不能为“对手”。比赛基线暂不导入。",
+                                    Text("训练自记仅在本机保存。Web 端须先确认选手身份，选手名与训练昵称需完全一致，且不能为“对手”。文件交换仅包含训练自记。",
                                         color = Muted, style = MaterialTheme.typography.bodySmall)
                                     Text("BBA-drills-v1 JSON · 每份最多 1,000,000 字节，超限分批导出。",
                                         color = Muted, style = MaterialTheme.typography.bodySmall)
@@ -369,7 +369,8 @@ internal fun TrainingScreen(
                                             color = Muted, style = MaterialTheme.typography.bodySmall)
                                     } else Text("再记录一次相同目标的训练即可比较。", color = Muted)
                                 }
-                                Text("自记达成率来自手填次数。比赛基线需要可靠的选手身份及换边映射，目前未提供。",
+                                Text(if (repository.demonstration) "演示达成率来自临时训练自记。"
+                                    else "本页达成率来自手动记录。标注比赛数据见“我的 → 比赛基线”，个人比赛数据见符合条件的双端报告“回合复盘 → 用本场练习”。",
                                     style = MaterialTheme.typography.bodySmall, color = Muted)
                             }
                         }
@@ -473,7 +474,7 @@ internal fun TrainingScreen(
                     Text("新增 ${plan.additions.size} 条 · 重复 ${plan.duplicates} 条")
                     Text("同 ID 内容冲突 ${plan.conflicts} 条 · 跳过比赛基线 ${plan.skippedMatches} 条")
                     if (plan.conflicts > 0) Text("冲突记录将跳过，保留原有内容。", color = Muted)
-                    if (plan.skippedMatches > 0) Text("手机端暂无可靠身份映射，暂不支持导入比赛基线。", color = Muted)
+                    Text("文件交换只导入训练自记。比赛基线可单独查看。", color = Muted)
                     if (plan.additions.isEmpty()) Text("没有可新增的训练自记，原数据保持不变。", color = Muted)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }

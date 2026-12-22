@@ -25,7 +25,10 @@ import app.bba.replay.player.clockText
 import java.util.Locale
 import kotlinx.coroutines.*
 
-internal class AnalysisDraft(record: DraftRecord? = null, private val recovery: AccountRecovery? = null) {
+internal class AnalysisDraft(
+    record: DraftRecord? = null, private val recovery: AccountRecovery? = null,
+    private val draftStore: RecoverySlot<DraftRecord>? = recovery?.draft,
+) {
     val id: String = record?.id ?: java.util.UUID.randomUUID().toString()
     var local by mutableStateOf<LocalVideo?>(null)
     var upload by mutableStateOf(record?.upload)
@@ -66,7 +69,7 @@ internal class AnalysisDraft(record: DraftRecord? = null, private val recovery: 
     }
 
     suspend fun saveTransfer(value: UploadResume?) {
-        recovery?.draft?.save(snapshot().copy(transfer = value))
+        draftStore?.save(snapshot().copy(transfer = value))
         resume = value
         touched = true
     }
@@ -83,21 +86,31 @@ internal class AnalysisDraft(record: DraftRecord? = null, private val recovery: 
     }
 
     suspend fun finishTransfer(result: UploadInfo) {
-        recovery?.draft?.save(snapshot().copy(upload = result, transfer = null))
+        draftStore?.save(snapshot().copy(upload = result, transfer = null))
         upload = result
         resume = null
         reselected = false
         touched = true
     }
 
-    suspend fun adoptTransfer(value: UploadResume) {
+    fun sameTransfer(value: UploadResume) = value.transferId != null && resume?.transferId == value.transferId
+
+    fun replacementConflict(value: UploadResume): Boolean = !sameTransfer(value) &&
+        (selected || local != null || upload != null || options != CaptureOptions() ||
+            frame != null || previewId != null || reference != null || resume != null)
+
+    suspend fun adoptTransfer(value: UploadResume) = withContext(NonCancellable) {
+        if (sameTransfer(value)) return@withContext
+        // Store the replacement atomically before clearing any usable local state.
+        draftStore?.save(DraftRecord(id, options, transfer = value))
         local = null
         persistedUri = null
         selected = false
         upload = null
         reselected = false
         clearPreview(null)
-        saveTransfer(value)
+        resume = value
+        touched = true
     }
 
     fun selectOptions(value: CaptureOptions) {
@@ -141,17 +154,49 @@ internal class AnalysisDraft(record: DraftRecord? = null, private val recovery: 
 
     fun save(debounceMs: Long = 0) {
         touched = true
-        recovery?.draft?.saveAsync(snapshot(), debounceMs)
+        draftStore?.saveAsync(snapshot(), debounceMs)
     }
 
     suspend fun persist() {
         touched = true
-        recovery?.draft?.save(snapshot())
+        draftStore?.save(snapshot())
     }
 }
 
 private const val LARGE_UPLOAD = 50L * 1024 * 1024
-internal data class Transfer(val sent: Long, val total: Long, val stage: String = "receiving")
+internal fun needsUploadTrafficConfirmation(metered: Boolean, size: Long?) =
+    metered && (size == null || size >= LARGE_UPLOAD)
+
+internal data class Transfer(
+    val sent: Long, val total: Long, val stage: String = "receiving",
+    val confirmedBytes: Long? = null, val sessionSent: Long? = null,
+) {
+    val fraction get() = if (stage == "receiving" && total > 0 && sent >= 0)
+        (sent.toDouble() / total).coerceIn(0.0, 1.0) else null
+}
+
+internal enum class UploadStop(val label: String, val notice: String) {
+    CHECK("停止核对", "已停止本机核对。已有上传记录保持不变。"),
+    QUERY("停止等待", "已停止查询。返回后可查看原上传记录。"),
+    PAUSE("暂停上传", "已暂停上传。继续时将查询服务器实际确认的分片。"),
+    WAIT("停止等待", "已停止本机等待。服务器仍会继续准备视频，可稍后查询原上传记录。"),
+    LEGACY("取消上传", "已取消本机上传或等待。服务器可能已收到部分或全部视频。"),
+    MOCK("取消", "已取消。"),
+}
+
+internal fun uploadStop(mock: Boolean, resumable: Boolean, current: Transfer?): UploadStop = when {
+    mock -> UploadStop.MOCK
+    current?.stage == "checking" -> UploadStop.CHECK
+    !resumable -> UploadStop.LEGACY
+    current?.stage in setOf("queued", "processing", "ready") -> UploadStop.WAIT
+    current?.stage == "receiving" -> UploadStop.PAUSE
+    else -> UploadStop.QUERY
+}
+
+private data class UploadConfirmation(
+    val title: String, val message: String, val button: String,
+    val answer: CompletableDeferred<Boolean> = CompletableDeferred(),
+)
 
 @Composable
 internal fun ImportScreen(
@@ -174,22 +219,26 @@ internal fun ImportScreen(
     var uploading by remember { mutableStateOf(false) }
     var transfer by remember { mutableStateOf<Transfer?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var confirm by remember { mutableStateOf(false) }
+    var confirmation by remember { mutableStateOf<UploadConfirmation?>(null) }
     var playing by remember { mutableStateOf(false) }
     var editUploaded by remember { mutableStateOf(false) }
     val resumable = (repository as? RealWorkflowRepository)?.resumable
     var legacyOnly by remember { mutableStateOf(false) }
+    var activeResumable by remember { mutableStateOf(false) }
     val policy = uploadPolicy(health, resumable != null && !legacyOnly)
     var expired by remember { mutableStateOf(false) }
     var askDiscard by remember { mutableStateOf(false) }
     var pendingUploads by remember { mutableStateOf<List<VideoTransfer>?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle, policy.resumable) {
+    fun stopUpload() {
+        if (!uploading) return
+        val notice = if (confirmation != null) null else uploadStop(mock, activeResumable, transfer).notice
+        uploadJob?.cancel()
+        error = notice
+    }
+    DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && uploading && (draft.resume != null || policy.resumable)) {
-                uploadJob?.cancel()
-                error = "已暂停上传，返回后可继续。"
-            }
+            if (event == Lifecycle.Event.ON_STOP && uploading) stopUpload()
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
@@ -226,37 +275,56 @@ internal fun ImportScreen(
     val local = draft.local
     val cap = policy.cap
 
-    fun begin(restartExpired: Boolean = false) {
-        if (uploading || selecting) return
-        if (draft.upload != null) {
+    fun begin(restartExpired: Boolean = false, adopt: UploadResume? = null, fresh: Boolean = false) {
+        if (uploading || selecting || uploadJob?.isActive == true) return
+        if (adopt == null && draft.upload != null) {
             next()
             return
         }
-        if (!mock && local == null && draft.resume == null) return
+        if (!mock && draft.local == null && draft.resume == null && adopt == null) return
+        val initial = if (adopt != null && !draft.sameTransfer(adopt)) adopt else draft.resume
+        var adopting = adopt != null && !draft.sameTransfer(adopt)
+        val previousExpired = expired
         uploading = true
         error = null
-        expired = false
         transfer = null
         playing = false
+        activeResumable = resumable != null && (policy.resumable || initial != null)
         uploadJob = scope.launch {
-            val useResumable = resumable != null && (policy.resumable || draft.resume != null)
+            val useResumable = activeResumable
+            var restarting = false
+            suspend fun ask(title: String, message: String, button: String) {
+                val request = UploadConfirmation(title, message, button)
+                confirmation = request
+                try {
+                    if (!request.answer.await()) throw CancellationException("Upload confirmation declined")
+                    ensureActive()
+                } finally {
+                    if (confirmation === request) confirmation = null
+                }
+            }
+            fun metered(size: Long?) = needsUploadTrafficConfirmation(
+                context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true, size)
             try {
-                if (restartExpired) draft.saveTransfer(draft.resume?.copy(transferId = null))
+                if (fresh) {
+                    val traffic = metered(draft.local?.bytes)
+                    ask(if (traffic) "当前网络可能产生较多流量" else "确认上传录像",
+                        "将所选录像传输至 $host 并等待服务器准备视频。", "开始上传")
+                }
                 var lastUpdate = 0L
                 var lastStage = ""
                 val expected = coroutineContext.job
-                fun update(stage: String, sent: Long, total: Long) {
+                fun update(value: Transfer) {
                     val now = android.os.SystemClock.elapsedRealtime()
-                    if (stage != lastStage || sent == 0L || sent == total || now - lastUpdate >= 150) {
+                    if (value.stage != lastStage || value.sent == 0L || value.sent == value.total || now - lastUpdate >= 150) {
                         lastUpdate = now
-                        lastStage = stage
-                        scope.launch { if (expected.isActive) transfer = Transfer(sent, total, stage) }
+                        lastStage = value.stage
+                        scope.launch(Dispatchers.Main.immediate) { if (expected.isActive) transfer = value }
                     }
                 }
                 val result = if (mock) repository.upload(null) else if (useResumable) {
                     try {
-                        requireNotNull(resumable).upload(draft.resume, source = { prior ->
-                            update("checking", 0, prior?.size ?: draft.local?.bytes ?: 0)
+                        requireNotNull(resumable).upload(initial, source = { prior ->
                             val video = withContext(Dispatchers.Main.immediate) {
                                 if (draft.local == null && files.resumeFile(prior?.cacheName) == null) draft.restoreLocal(context)
                                 draft.local
@@ -265,8 +333,39 @@ internal fun ImportScreen(
                                 withContext(NonCancellable + Dispatchers.Main.immediate) { draft.attachSource(record) }
                             }
                         }, save = { record ->
-                            withContext(NonCancellable + Dispatchers.Main.immediate) { draft.saveTransfer(record) }
-                        }, progress = { update(it.stage, it.sent, it.total) })
+                            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                                if (draft.resume != record) draft.saveTransfer(record)
+                            }
+                        }, progress = { update(Transfer(it.sent, it.total, it.stage, it.confirmedBytes, it.sessionSent)) },
+                            restartExpired = restartExpired && !adopting, authorize = { action ->
+                                withContext(Dispatchers.Main.immediate) {
+                                    if (action.restartExpired) restarting = true
+                                    val replace = adopting && draft.replacementConflict(action.saved)
+                                    val traffic = !fresh && action.needsFileData && metered(action.saved.size)
+                                    if (replace || traffic || action.restartExpired) {
+                                        val message = buildList {
+                                            if (replace) add("将替换本机当前分析草稿的录像及标定，保留当前分析参数。服务器原上传记录会保留。")
+                                            if (action.restartExpired) add("原上传会话已过期。继续将核对原录像并重新建立上传会话。")
+                                            if (traffic) add("当前网络可能计费，需继续发送录像数据（录像大小 ${formatBytes(action.saved.size)}）。")
+                                            if (adopting && action.needsFileData) add("需要补传时，请重新选择原录像并通过文件校验。")
+                                        }.joinToString("\n")
+                                        ask(when {
+                                            replace -> "替换当前分析草稿？"
+                                            action.restartExpired -> "重新建立上传会话？"
+                                            else -> "当前网络可能产生较多流量"
+                                        }, message, if (replace) "确认替换并继续" else "继续")
+                                    }
+                                    if (adopting) {
+                                        val oldCache = draft.resume?.cacheName
+                                        try { draft.adoptTransfer(action.saved) }
+                                        catch (cancelled: CancellationException) { throw cancelled }
+                                        catch (_: Exception) { throw UploadProblem("DRAFT_REPLACEMENT_FAILED") }
+                                        adopting = false
+                                        expired = false
+                                        withContext(Dispatchers.IO) { files.removeResumeFile(oldCache) }
+                                    }
+                                }
+                            })
                     } catch (problem: UploadProblem) {
                         if (problem.reason != "UNSUPPORTED_TRANSFER") throw problem
                         // Only a definitive unsupported first POST can select the legacy route.
@@ -274,17 +373,19 @@ internal fun ImportScreen(
                         draft.saveTransfer(null)
                         withContext(Dispatchers.IO) { files.removeResumeFile(saved?.cacheName) }
                         legacyOnly = true
+                        activeResumable = false
                         val legacy = uploadPolicy(health, false)
-                        if (local == null || (saved?.size ?: local.bytes ?: 0L) > legacy.cap)
+                        val video = draft.local
+                        if (video == null || (saved?.size ?: video.bytes ?: 0L) > legacy.cap)
                             throw UploadProblem("LOCAL_UPLOAD_CAP")
-                        uploadVideo(context, repository, files, local, legacy.cap) { sent, total ->
-                            update("receiving", sent, total)
+                        uploadVideo(context, repository, files, video, legacy.cap) { sent, total ->
+                            update(Transfer(sent, total))
                         }
                     }
                 } else uploadVideo(
-                    context, repository, files, requireNotNull(local), cap,
+                    context, repository, files, requireNotNull(draft.local), cap,
                 ) { sent, total ->
-                    update("receiving", sent, total)
+                    update(Transfer(sent, total))
                 }
                 val cache = draft.resume?.cacheName
                 withContext(NonCancellable) {
@@ -292,18 +393,23 @@ internal fun ImportScreen(
                     withContext(Dispatchers.IO) { files.removeResumeFile(cache) }
                 }
                 ensureActive()
+                expired = false
                 next()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (problem: Exception) {
-                expired = problem is UploadProblem && problem.reason == "TRANSFER_EXPIRED"
+                expired = if (adopting) previousExpired else
+                    problem is UploadProblem && problem.reason == "TRANSFER_EXPIRED" ||
+                        (restarting && draft.resume?.transferId == initial?.transferId)
                 error = if (problem is ApiFailure && problem.code == "LOCAL_UPLOAD_CAP" ||
                     problem is UploadProblem && problem.reason == "LOCAL_UPLOAD_CAP") uploadLimitExceeded(health, uploadPolicy(health, resumable != null && !legacyOnly))
-                    else if (useResumable) uploadFailureText(problem)
+                    else if (activeResumable) uploadFailureText(problem) +
+                        if (adopting && (problem as? UploadProblem)?.reason != "DRAFT_REPLACEMENT_FAILED") " 原草稿已保留，可重新查看未完成上传。" else ""
                     else failureText(problem) + if (mock) "" else " 如已传完，服务器可能已经收到视频。"
             } finally {
                 uploading = false
                 transfer = null
+                confirmation = null
             }
         }
     }
@@ -311,11 +417,7 @@ internal fun ImportScreen(
     ImportForm(draft, mock, host, health, selecting, uploading, transfer, error, playing,
         back = back, pick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
         togglePreview = { playing = !playing },
-        cancelUpload = {
-            uploadJob?.cancel()
-            error = if (draft.resume != null || policy.resumable) "已暂停，服务器已确认的分片将保留。"
-                else if (mock) "已取消。" else "已停止等待，已发送到服务器的数据可能仍在处理中。"
-        },
+        cancelUpload = ::stopUpload,
         continueUpload = {
             when {
                 mock || draft.upload != null -> begin()
@@ -323,19 +425,21 @@ internal fun ImportScreen(
                 local == null -> Unit
                 !supportedVideo(local.name) -> error = "请选择 MP4、MOV、MKV 或 AVI 视频。"
                 (local.bytes ?: 0L) > cap -> error = uploadLimitExceeded(health, policy)
-                else -> confirm = true
+                else -> begin(fresh = true)
             }
         }, healthStatus = healthStatus, refreshHealth = refreshHealth,
-        policy = policy, expired = expired,
+        policy = policy, expired = expired, activeResumable = activeResumable,
         abandonUpload = if (draft.resume != null) ({ askDiscard = true }) else null,
-        findUploads = if (policy.resumable && draft.resume == null && draft.upload == null) ({
-            scope.launch {
+        findUploads = if (policy.resumable || draft.resume != null) ({
+            if (!selecting && !uploading) {
                 selecting = true
-                error = null
-                try { pendingUploads = requireNotNull(resumable).pending() }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (problem: Exception) { error = uploadFailureText(problem) }
-                finally { selecting = false }
+                scope.launch {
+                    error = null
+                    try { pendingUploads = requireNotNull(resumable).pending() }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (problem: Exception) { error = uploadFailureText(problem) }
+                    finally { selecting = false }
+                }
             }
         }) else null,
         editUploadedOptions = {
@@ -357,7 +461,7 @@ internal fun ImportScreen(
                     rows.forEach { row ->
                         TextButton({
                             pendingUploads = null
-                            scope.launch { draft.adoptTransfer(row.resume()); begin() }
+                            begin(adopt = row.resume())
                         }) { Text("${row.name}\n${formatBytes(row.receivedBytes)} / ${formatBytes(row.size)} · ${transferStage(row.state)}") }
                     }
                 }
@@ -389,15 +493,13 @@ internal fun ImportScreen(
         editUploaded = false
     }
 
-    if (confirm) {
-        val metered = context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
-        val large = local?.bytes?.let { it >= LARGE_UPLOAD } ?: true
+    confirmation?.let { request ->
         AlertDialog(
-            onDismissRequest = { confirm = false },
-            title = { Text(if (metered && large) "当前网络可能产生较多流量" else "确认上传录像") },
-            text = { Text("将所选录像传输至 $host 并等待服务器准备视频。") },
-            confirmButton = { Button({ confirm = false; begin() }) { Text("开始上传") } },
-            dismissButton = { TextButton({ confirm = false }) { Text("取消") } },
+            onDismissRequest = { request.answer.complete(false) },
+            title = { Text(request.title) },
+            text = { Text(request.message) },
+            confirmButton = { Button({ request.answer.complete(true) }) { Text(request.button) } },
+            dismissButton = { TextButton({ request.answer.complete(false) }) { Text("取消") } },
         )
     }
 }
@@ -413,6 +515,7 @@ internal fun ImportForm(
     expired: Boolean = false,
     abandonUpload: (() -> Unit)? = null,
     findUploads: (() -> Unit)? = null,
+    activeResumable: Boolean = policy.resumable || draft.resume != null,
 ) {
     val local = draft.local
     FlowPage("新建分析", mock, back) {
@@ -478,27 +581,32 @@ internal fun ImportForm(
         error?.let { MessageCard(it) }
         if (uploading) {
             val current = transfer
-            val progress = current?.takeIf { it.total > 0 && it.sent >= 0 }?.let {
-                (it.sent.toDouble() / it.total).coerceIn(0.0, 1.0)
-            }
+            val progress = current?.fraction
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     Text(when {
                         mock -> "正在获取模拟素材"
-                        current == null -> "正在读取视频，准备上传"
+                        current == null -> if (activeResumable && draft.resume != null) "正在查询上传状态" else "正在读取视频，准备上传"
                         current.stage != "receiving" -> transferStage(current.stage)
-                        progress == 1.0 -> "文件已传完，正在准备视频"
+                        progress == 1.0 -> if (current.confirmedBytes != null) "分片已确认，等待视频准备" else "文件已发送，等待服务器准备视频"
                         else -> "正在上传录像"
                     }, style = MaterialTheme.typography.titleMedium)
-                    if (progress != null) {
+                    if (current != null && progress != null) {
                         Text(percentage(progress), color = CourtGreen, style = MaterialTheme.typography.headlineMedium)
-                        Text("${formatBytes(current.sent)} / ${formatBytes(current.total)}", color = Muted)
-                        if (progress == 1.0) Text("文件已传完，视频准备完成后可标定。", color = Muted)
+                        if (current.confirmedBytes == null) Text("本次发送 ${formatBytes(current.sent)} / ${formatBytes(current.total)}", color = Muted)
                     }
+                    if (current != null && current.stage in setOf("checking", "receiving")) {
+                        current.confirmedBytes?.let { Text("服务器已确认 ${formatBytes(it)} / ${formatBytes(current.total)}", color = Muted) }
+                        current.sessionSent?.takeIf { current.stage == "receiving" }?.let { Text("本次分片发送并获确认 ${formatBytes(it)}", color = Muted) }
+                        if (current.stage == "receiving" && progress == null && current.sent >= 0 && current.confirmedBytes == null)
+                            Text("本次发送 ${formatBytes(current.sent)} · 总量未知", color = Muted)
+                    }
+                    if (current?.stage in setOf("queued", "processing", "ready"))
+                        Text("分片已传完。视频准备完成后可标定，停止等待不会中止服务器处理。", color = Muted)
                     if (progress != null && progress < 1) {
                         LinearProgressIndicator({ progress.toFloat() }, Modifier.fillMaxWidth())
                     } else LinearProgressIndicator(Modifier.fillMaxWidth())
-                    BbaOutlinedButton(cancelUpload, Modifier.fillMaxWidth()) { Text(if (policy.resumable || draft.resume != null) "暂停上传" else "取消上传") }
+                    BbaOutlinedButton(cancelUpload, Modifier.fillMaxWidth()) { Text(uploadStop(mock, activeResumable, current).label) }
                 }
             }
         } else {
@@ -568,10 +676,10 @@ private fun uploadLimitExceeded(health: Health?, policy: UploadPolicy) = if (hea
     else "视频超过已知服务器上传上限 ${formatBytes(policy.cap)}。"
 
 private fun transferStage(state: String) = when (state) {
-    "checking" -> "正在核对文件"
+    "checking" -> "正在核对原录像"
     "receiving" -> "正在上传录像"
-    "queued" -> "等待处理"
-    "processing" -> "正在准备视频"
+    "queued" -> "文件已传完，等待服务器处理"
+    "processing" -> "文件已传完，正在准备视频"
     "ready" -> "可进行球场标定"
     "failed" -> "处理未完成"
     else -> "等待上传"

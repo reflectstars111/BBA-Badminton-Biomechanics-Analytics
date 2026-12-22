@@ -72,7 +72,18 @@ internal data class VideoTransfer(
 }
 
 internal data class PartReceipt(val index: Int, val sha256: String, val duplicate: Boolean)
-internal data class UploadProgress(val stage: String, val sent: Long, val total: Long)
+internal data class UploadProgress(
+    val stage: String, val sent: Long, val total: Long,
+    val confirmedBytes: Long? = null, val sessionSent: Long? = null,
+)
+
+/** Authorization is evaluated after reading the server state and before preparing/sending file data. */
+internal data class UploadAction(
+    val saved: UploadResume, val row: VideoTransfer? = null, val restartExpired: Boolean = false,
+) {
+    val needsFileData get() = restartExpired ||
+        (row?.state == "receiving" && row.received.toSet().size < row.parts)
+}
 internal fun partOffset(index: Int, chunk: Int) = index.toLong() * chunk
 internal fun partLength(size: Long, chunk: Int, index: Int) =
     minOf(chunk.toLong(), size - partOffset(index, chunk)).toInt()
@@ -119,6 +130,7 @@ internal fun uploadFailureText(error: Exception): String = when ((error as? Uplo
     "INVALID_VIDEO" -> "服务器无法处理该视频，请检查格式、时长或分辨率。"
     "CANNOT_DISCARD" -> "服务器正在处理或已完成，请继续查看上传结果。"
     "LOCAL_UPLOAD_CAP" -> "视频超过当前上传上限。"
+    "DRAFT_REPLACEMENT_FAILED" -> "无法保存替换后的草稿，已保留原草稿。请检查本机存储后重试。"
     else -> if (error is ApiFailure && error.status == 507) "服务器存储空间不足，请稍后继续。"
         else failureText(error)
 }
@@ -187,6 +199,7 @@ internal class ResumableUpload(base: HttpUrl, authenticated: OkHttpClient) {
 
     private suspend fun sendMissing(
         source: PreparedUpload, row: VideoTransfer, fastFailures: AtomicInteger,
+        sessionSent: Long,
         progress: (UploadProgress) -> Unit,
     ) = coroutineScope {
         val confirmed = row.received.toSet()
@@ -211,7 +224,7 @@ internal class ResumableUpload(base: HttpUrl, authenticated: OkHttpClient) {
             }
             return normalSlots.withPermit { retry { normalApi.put(row.id, index, sha, body) } }
         }
-        repeat(workers) {
+        List(workers) {
             launch {
                 while (true) {
                     currentCoroutineContext().ensureActive()
@@ -223,11 +236,13 @@ internal class ResumableUpload(base: HttpUrl, authenticated: OkHttpClient) {
                     if (receipt.index != index || receipt.sha256 != sha) throw ProtocolFailure()
                     lock.withLock {
                         sent += data.size
-                        progress(UploadProgress("receiving", sent, row.size))
+                        progress(UploadProgress("receiving", sent, row.size, sent,
+                            sessionSent + sent - row.receivedBytes))
                     }
                 }
             }
-        }
+        }.joinAll()
+        sessionSent + sent - row.receivedBytes
     }
 
     private suspend fun complete(row: VideoTransfer): VideoTransfer {
@@ -246,13 +261,31 @@ internal class ResumableUpload(base: HttpUrl, authenticated: OkHttpClient) {
         source: suspend (UploadResume?) -> PreparedUpload,
         save: suspend (UploadResume) -> Unit,
         progress: (UploadProgress) -> Unit,
+        restartExpired: Boolean = false,
+        authorize: suspend (UploadAction) -> Unit = {},
     ): UploadInfo = runLock.withLock {
         withContext(Dispatchers.IO) {
             var prepared: PreparedUpload? = null
+            if (initial == null) progress(UploadProgress("checking", 0, 0))
             var saved = initial ?: source(null).also { prepared = it }.resume
             if (initial == null) save(saved)
             var first = initial == null
-            var row = if (saved.transferId != null) status(requireNotNull(saved.transferId)) else retry {
+            var dataAuthorized = false
+            val existing = if (saved.transferId != null) try {
+                status(requireNotNull(saved.transferId)).validate(saved)
+            } catch (problem: UploadProblem) {
+                if (!restartExpired || problem.reason != "TRANSFER_EXPIRED") throw problem
+                authorize(UploadAction(saved, restartExpired = true))
+                dataAuthorized = true
+                progress(UploadProgress("checking", 0, saved.size))
+                val input = source(saved).also { prepared = it }
+                if (input.resume.sha256 != saved.sha256 || input.resume.size != saved.size)
+                    throw UploadProblem("SOURCE_CHANGED")
+                // Keep the original ID until a confirmed replacement has been returned.
+                saved = input.resume.copy(transferId = null)
+                null
+            } else null
+            var row = existing ?: retry {
                 val allowFallback = first
                 first = false
                 val response = api.start(TransferRequest(saved.name, saved.size, saved.sha256))
@@ -264,31 +297,49 @@ internal class ResumableUpload(base: HttpUrl, authenticated: OkHttpClient) {
             }
             row.validate(saved)
             saved = saved.copy(transferId = row.id)
+            // Reject unusable list records before replacing the current draft.
+            when (row.state) {
+                "ready" -> readyUpload(row, saved)
+                "receiving", "queued", "processing" -> Unit
+                "failed" -> if (row.error != "PROCESSING_FAILED") throw UploadProblem(row.error ?: "UNKNOWN")
+                else -> throw ProtocolFailure()
+            }
+            val action = UploadAction(saved, row)
+            if (!dataAuthorized) {
+                authorize(action)
+                dataAuthorized = action.needsFileData
+            }
             save(saved)
             val fastFailures = AtomicInteger()
             var rounds = 0
             var preparationPolls = 0
+            var sessionSent = 0L
             var retryProcessing = row.state == "failed" && row.error == "PROCESSING_FAILED"
             while (true) {
                 row.validate(saved)
-                progress(UploadProgress(row.state, if (row.state in setOf("queued", "processing", "ready")) row.size else row.receivedBytes, row.size))
+                val confirmed = if (row.state in setOf("queued", "processing", "ready")) row.size else row.receivedBytes
+                progress(UploadProgress(row.state, confirmed, row.size, confirmed, sessionSent))
                 when (row.state) {
-                    "ready" -> {
-                        val result = row.upload ?: throw ProtocolFailure()
-                        if (row.verified != saved.sha256 || result.id.isBlank() || result.width <= 0 ||
-                            result.height <= 0 || !result.fps.isFinite() || result.fps <= 0 ||
-                            result.frameCount <= 0 || result.durationMs <= 0) throw ProtocolFailure()
-                        return@withContext result
-                    }
+                    "ready" -> return@withContext readyUpload(row, saved)
                     "receiving" -> {
                         if (++rounds > 3) throw UploadProblem("REPEATED_MISSING_PARTS")
                         if (row.received.toSet().size < row.parts) {
-                            val input = prepared ?: source(saved).also { prepared = it }
+                            if (!dataAuthorized) {
+                                authorize(UploadAction(saved, row))
+                                dataAuthorized = true
+                            }
+                            val input = prepared ?: run {
+                                progress(UploadProgress("checking", row.receivedBytes, row.size, row.receivedBytes, sessionSent))
+                                source(saved).also {
+                                    prepared = it
+                                    progress(UploadProgress("receiving", row.receivedBytes, row.size, row.receivedBytes, sessionSent))
+                                }
+                            }
                             if (input.resume.sha256 != saved.sha256 || input.resume.size != saved.size)
                                 throw UploadProblem("SOURCE_CHANGED")
                             saved = saved.copy(cacheName = input.resume.cacheName)
                             save(saved)
-                            sendMissing(input, row, fastFailures, progress)
+                            sessionSent = sendMissing(input, row, fastFailures, sessionSent, progress)
                         }
                         row = complete(row)
                     }
@@ -307,5 +358,13 @@ internal class ResumableUpload(base: HttpUrl, authenticated: OkHttpClient) {
             @Suppress("UNREACHABLE_CODE")
             throw ProtocolFailure()
         }
+    }
+
+    private fun readyUpload(row: VideoTransfer, saved: UploadResume): UploadInfo {
+        val result = row.upload ?: throw ProtocolFailure()
+        if (row.verified != saved.sha256 || result.id.isBlank() || result.width <= 0 ||
+            result.height <= 0 || !result.fps.isFinite() || result.fps <= 0 ||
+            result.frameCount <= 0 || result.durationMs <= 0) throw ProtocolFailure()
+        return result
     }
 }
